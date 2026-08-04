@@ -116,10 +116,10 @@ export async function POST(request: Request) {
       });
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Unknown Meta API error';
-      console.error('[whatsapp/react] Meta send failed:', message);
+        err instanceof Error ? err.message : 'Unknown Evolution API error';
+      console.error('[whatsapp/react] Evolution API send failed:', message);
       return NextResponse.json(
-        { error: `Meta API error: ${message}` },
+        { error: `Evolution API error: ${message}` },
         { status: 502 },
       );
     }
