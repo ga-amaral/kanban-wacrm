@@ -18,7 +18,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { sendTemplateMessage } from '@/lib/whatsapp/meta-api';
+import { sendTextMessage, sendMediaMessage } from '@/lib/whatsapp/evolution-api';
+import { renderTemplateMessage } from '@/lib/whatsapp/template-send-builder';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import {
   sanitizePhoneForMeta,
@@ -66,7 +67,8 @@ export interface BroadcastPlan {
   broadcastId: string;
   templateName: string;
   templateLanguage: string;
-  phoneNumberId: string;
+  baseUrl: string;
+  instanceName: string;
   accessToken: string;
   templateRow: MessageTemplate | null;
   planned: PlannedRecipient[];
@@ -238,7 +240,8 @@ export async function createBroadcast(
     broadcastId: broadcast.id,
     templateName,
     templateLanguage,
-    phoneNumberId: config.phone_number_id,
+    baseUrl: config.base_url,
+    instanceName: config.instance_name,
     accessToken,
     templateRow,
     planned,
@@ -272,15 +275,15 @@ export async function deliverBroadcast(
 
     for (const variant of variants) {
       try {
-        const result = await sendTemplateMessage({
-          phoneNumberId: plan.phoneNumberId,
-          accessToken: plan.accessToken,
-          to: variant,
-          templateName: plan.templateName,
-          language: plan.templateLanguage,
-          template: plan.templateRow ?? undefined,
-          params: recipient.params,
-        });
+        if (!plan.templateRow) {
+          throw new Error(`Template "${plan.templateName}" not found for this account`);
+        }
+        const rendered = renderTemplateMessage(plan.templateRow, { body: recipient.params });
+        const evoBase = { baseUrl: plan.baseUrl, instanceName: plan.instanceName, apiKey: plan.accessToken };
+        const result =
+          rendered.kind === 'text'
+            ? await sendTextMessage({ ...evoBase, to: variant, text: rendered.text })
+            : await sendMediaMessage({ ...evoBase, to: variant, kind: rendered.kind, link: rendered.mediaUrl, caption: rendered.caption });
         sentMessageId = result.messageId;
         lastError = null;
         break;

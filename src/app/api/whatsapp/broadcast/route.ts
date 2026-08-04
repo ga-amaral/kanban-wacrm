@@ -1,8 +1,11 @@
 import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
-import { sendTemplateMessage } from '@/lib/whatsapp/meta-api'
+import { sendTextMessage, sendMediaMessage } from '@/lib/whatsapp/evolution-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
-import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
+import {
+  renderTemplateMessage,
+  type SendTimeParams,
+} from '@/lib/whatsapp/template-send-builder'
 import { isMessageTemplate } from '@/lib/whatsapp/template-row-guard'
 import {
   sanitizePhoneForMeta,
@@ -186,16 +189,18 @@ export async function POST(request: Request) {
 
       for (const variant of variants) {
         try {
-          const result = await sendTemplateMessage({
-            phoneNumberId: config.phone_number_id,
-            accessToken,
-            to: variant,
-            templateName: template_name,
-            language: template_language || 'en_US',
-            template: templateRow ?? undefined,
-            messageParams: recipient.messageParams,
-            params: recipient.params ?? [],
+          if (!templateRow) {
+            throw new Error(`Template "${template_name}" not found for this account`)
+          }
+          const rendered = renderTemplateMessage(templateRow, {
+            body: recipient.params ?? [],
+            headerText: recipient.messageParams?.headerText,
           })
+          const evoBase = { baseUrl: config.base_url, instanceName: config.instance_name, apiKey: accessToken }
+          const result =
+            rendered.kind === 'text'
+              ? await sendTextMessage({ ...evoBase, to: variant, text: rendered.text })
+              : await sendMediaMessage({ ...evoBase, to: variant, kind: rendered.kind, link: rendered.mediaUrl, caption: rendered.caption })
           sentMessageId = result.messageId
           lastError = null
           break
