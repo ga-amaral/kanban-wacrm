@@ -1,6 +1,38 @@
 -- supabase/migrations/037_evolution_api_migration.sql
 
 -- ============================================================
+-- 037_evolution_api_migration.sql — swap Meta Cloud API for
+-- Evolution API as the WhatsApp transport
+--
+-- Why this exists:
+--   wacrm is moving off the Meta WhatsApp Cloud API (webhook-based,
+--   requires phone_number_id / waba_id + app-review-gated template
+--   approval) onto a self-hosted Evolution API instance. Evolution
+--   is addressed by an `instance_name` + `base_url` (the server
+--   URL), and it authenticates outbound webhook deliveries to us
+--   with a shared secret rather than Meta's app-secret HMAC scheme —
+--   hence the new `base_url` and `webhook_secret` columns on
+--   whatsapp_config.
+--
+--   The Meta-only registration-tracking columns (waba_id,
+--   verify_token, registered_at, subscribed_apps_at,
+--   last_registration_error on whatsapp_config; meta_template_id,
+--   status, rejection_reason, quality_score, submission_error,
+--   last_submitted_at, header_handle, buttons on message_templates)
+--   have no Evolution API equivalent — Evolution has no server-side
+--   template approval workflow — so they are dropped rather than
+--   left as dead columns.
+-- ============================================================
+
+-- Defensive: gen_random_bytes() (used below for webhook_secret) is a
+-- pgcrypto function, unlike gen_random_uuid() which is a native
+-- Postgres 13+ builtin. No prior migration in this repo enables
+-- pgcrypto explicitly; guard here so this resolves on a fresh
+-- Postgres instance regardless of what extensions happen to already
+-- be installed.
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- ============================================================
 -- WHATSAPP_CONFIG → Evolution API credentials
 -- ============================================================
 ALTER TABLE whatsapp_config
@@ -12,6 +44,12 @@ ALTER TABLE whatsapp_config
 
 ALTER TABLE whatsapp_config
   RENAME COLUMN phone_number_id TO instance_name;
+
+-- The pre-existing UNIQUE(phone_number_id) constraint (migration 013,
+-- named whatsapp_config_phone_number_id_key) survives this rename and
+-- now enforces global uniqueness on instance_name — intentional: a
+-- single Evolution API instance name must not be claimed by two
+-- accounts on this deployment.
 
 ALTER TABLE whatsapp_config
   ADD COLUMN IF NOT EXISTS base_url TEXT NOT NULL DEFAULT '',
