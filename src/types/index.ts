@@ -269,43 +269,18 @@ export interface MessageReaction {
 export interface WhatsAppConfig {
   id: string;
   user_id: string;
-  phone_number_id: string;
-  waba_id?: string;
+  account_id: string;
+  /** Evolution API instance name (as created on your Evolution server). */
+  instance_name: string;
+  /** Evolution API base URL, e.g. "https://evolution.example.com". */
+  base_url: string;
+  /** Evolution API key for this instance. Encrypted at rest (AES-256-GCM). */
   access_token: string;
-  verify_token?: string;
+  /** Random secret embedded in the webhook URL; validates inbound POSTs. */
+  webhook_secret: string;
   status: 'connected' | 'disconnected';
   connected_at?: string;
-  /**
-   * Set when POST /{phone_number_id}/register last succeeded. NULL
-   * means the number was saved but never actually subscribed for
-   * webhooks on Meta's side — inbound events will be silently lost.
-   */
-  registered_at?: string;
-  /** Set when POST /{waba_id}/subscribed_apps last succeeded. */
-  subscribed_apps_at?: string;
-  /** Last error from /register; cleared on success. */
-  last_registration_error?: string;
 }
-
-// Raw Meta status enum. We persist this verbatim from Meta (sync + webhook)
-// rather than collapsing to a local TitleCase set — distinctions like
-// PAUSED vs DISABLED vs IN_APPEAL drive the edit/resubmit/delete flows.
-// DRAFT is the local-only state before the row is submitted to Meta.
-export type MessageTemplateStatus =
-  | 'DRAFT'
-  | 'PENDING'
-  | 'APPROVED'
-  | 'REJECTED'
-  | 'PAUSED'
-  | 'DISABLED'
-  | 'IN_APPEAL'
-  | 'PENDING_DELETION';
-
-export type TemplateButton =
-  | { type: 'QUICK_REPLY'; text: string }
-  | { type: 'URL'; text: string; url: string; example?: string }
-  | { type: 'PHONE_NUMBER'; text: string; phone_number: string }
-  | { type: 'COPY_CODE'; text: string; example: string };
 
 export interface TemplateSampleValues {
   body?: string[];
@@ -315,23 +290,16 @@ export interface TemplateSampleValues {
 export interface MessageTemplate {
   id: string;
   user_id: string;
+  account_id: string;
   name: string;
   category: 'Marketing' | 'Utility' | 'Authentication';
   language?: string;
   header_type?: 'text' | 'image' | 'video' | 'document';
   header_content?: string;
-  header_handle?: string;
   header_media_url?: string;
   body_text: string;
   footer_text?: string;
-  buttons?: TemplateButton[];
   sample_values?: TemplateSampleValues;
-  status?: MessageTemplateStatus;
-  meta_template_id?: string;
-  rejection_reason?: string;
-  quality_score?: 'GREEN' | 'YELLOW' | 'RED';
-  submission_error?: string;
-  last_submitted_at?: string;
   created_at: string;
 }
 
