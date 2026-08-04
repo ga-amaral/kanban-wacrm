@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
-import { sendReactionMessage } from '@/lib/whatsapp/meta-api';
+import { sendReactionMessage } from '@/lib/whatsapp/evolution-api';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
 import {
@@ -91,7 +91,7 @@ export async function POST(request: Request) {
     // WhatsApp config + access token. Account-scoped post-multi-user.
     const { data: config, error: configError } = await supabase
       .from('whatsapp_config')
-      .select('phone_number_id, access_token')
+      .select('base_url, instance_name, access_token')
       .eq('account_id', accountId)
       .single();
 
@@ -107,8 +107,9 @@ export async function POST(request: Request) {
 
     try {
       await sendReactionMessage({
-        phoneNumberId: config.phone_number_id,
-        accessToken,
+        baseUrl: config.base_url,
+        instanceName: config.instance_name,
+        apiKey: accessToken,
         to: sanitizedPhone,
         targetMessageId: targetMessage.message_id,
         emoji,
