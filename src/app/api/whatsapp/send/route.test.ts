@@ -55,13 +55,27 @@ function makeSupabaseMock() {
             data: {
               id: 'cfg-1',
               account_id: 'acct-1',
-              phone_number_id: 'PNID-1',
+              instance_name: 'INST-1',
+              base_url: 'https://evo.example.com',
               access_token: 'enc-token',
             },
             error: null,
           }
         case 'message_templates':
-          return { data: null, error: null }
+          return {
+            data: {
+              id: 'tmpl-1',
+              user_id: 'user-1',
+              name: 'order_update',
+              language: 'en_US',
+              body_text: 'Hello {{1}}, your order {{2}} update',
+              header_type: null,
+              header_content: null,
+              header_media_url: null,
+              footer_text: null,
+            },
+            error: null,
+          }
         default:
           return { data: null, error: null }
       }
@@ -151,13 +165,14 @@ vi.mock('@/lib/whatsapp/encryption', () => ({
   isLegacyFormat: vi.fn(() => false),
 }))
 
-const { sendTemplateMessage } = vi.hoisted(() => ({
-  sendTemplateMessage: vi.fn(async () => ({ messageId: 'wamid-1' })),
+const { sendTextMessage } = vi.hoisted(() => ({
+  sendTextMessage: vi.fn(async () => ({ messageId: 'wamid-1' })),
 }))
-vi.mock('@/lib/whatsapp/meta-api', () => ({
-  sendTemplateMessage,
-  sendTextMessage: vi.fn(),
+vi.mock('@/lib/whatsapp/evolution-api', () => ({
+  sendTextMessage,
   sendMediaMessage: vi.fn(),
+  sendInteractiveButtons: vi.fn(),
+  sendInteractiveList: vi.fn(),
 }))
 
 import { POST } from './route'
@@ -189,7 +204,7 @@ describe('POST /api/whatsapp/send — contact_id template path', () => {
     contactRow = CONTACT
     callerRole = 'admin'
     supabaseMock = makeSupabaseMock()
-    sendTemplateMessage.mockClear()
+    sendTextMessage.mockClear()
   })
 
   afterEach(() => {
@@ -211,15 +226,16 @@ describe('POST /api/whatsapp/send — contact_id template path', () => {
       contact_id: 'contact-1',
     })
 
-    // The template was sent to the contact's number.
-    expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
-    const args = (sendTemplateMessage.mock.calls[0] as unknown[])[0] as Record<
+    // The rendered template (local row + params) was sent as plain text —
+    // Evolution API has no server-side "template" concept.
+    expect(sendTextMessage).toHaveBeenCalledTimes(1)
+    const args = (sendTextMessage.mock.calls[0] as unknown[])[0] as Record<
       string,
       unknown
     >
-    // Meta wants the bare E.164 digits — sanitizePhoneForMeta strips the '+'.
+    // Evolution wants the bare E.164 digits — sanitizePhoneForMeta strips the '+'.
     expect(args.to).toBe('15551234567')
-    expect(args.templateName).toBe('order_update')
+    expect(args.text).toBe('Hello Acme, your order #1234 update')
 
     // The outbound message was persisted under the new conversation.
     expect(messageInserts).toHaveLength(1)
@@ -254,7 +270,7 @@ describe('POST /api/whatsapp/send — contact_id template path', () => {
 
     expect(res.status).toBe(404)
     expect(json.error).toMatch(/contact not found/i)
-    expect(sendTemplateMessage).not.toHaveBeenCalled()
+    expect(sendTextMessage).not.toHaveBeenCalled()
   })
 
   it('400s when neither conversation_id nor contact_id is provided', async () => {
@@ -283,17 +299,17 @@ describe('POST /api/whatsapp/send — role enforcement', () => {
     contactRow = CONTACT
     callerRole = 'admin'
     supabaseMock = makeSupabaseMock()
-    sendTemplateMessage.mockClear()
+    sendTextMessage.mockClear()
   })
 
   afterEach(() => {
     vi.clearAllMocks()
   })
 
-  it('refuses a viewer with 403 and never reaches Meta', async () => {
+  it('refuses a viewer with 403 and never reaches Evolution', async () => {
     // A viewer is read-only (`canSendMessages`). The route used to resolve
     // account_id straight off the profile with no role check: RLS blocked
-    // the message INSERT, but the send core calls Meta first, so the
+    // the message INSERT, but the send core calls Evolution first, so the
     // customer still received a real WhatsApp message that RLS could not
     // un-send. The gate has to come before any outbound call.
     callerRole = 'viewer'
@@ -301,7 +317,7 @@ describe('POST /api/whatsapp/send — role enforcement', () => {
     const res = await postContactTemplate()
 
     expect(res.status).toBe(403)
-    expect(sendTemplateMessage).not.toHaveBeenCalled()
+    expect(sendTextMessage).not.toHaveBeenCalled()
     expect(messageInserts).toHaveLength(0)
   })
 
@@ -311,6 +327,6 @@ describe('POST /api/whatsapp/send — role enforcement', () => {
     const res = await postContactTemplate()
 
     expect(res.status).toBe(200)
-    expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
+    expect(sendTextMessage).toHaveBeenCalledTimes(1)
   })
 })

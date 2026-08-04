@@ -23,12 +23,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
   sendTextMessage,
-  sendTemplateMessage,
   sendMediaMessage,
   sendInteractiveButtons,
   sendInteractiveList,
   type MediaKind,
-} from '@/lib/whatsapp/meta-api';
+} from '@/lib/whatsapp/evolution-api';
+import { renderTemplateMessage } from '@/lib/whatsapp/template-send-builder';
 import {
   validateInteractivePayload,
   interactivePayloadPreviewText,
@@ -329,25 +329,47 @@ export async function sendMessageToConversation(
     templateRow = data ?? null;
   }
 
+  const templateParamsTyped = templateMessageParams as
+    | { body?: string[]; headerText?: string }
+    | undefined;
+
   const attempt = async (phone: string): Promise<string> => {
+    const evoBase = {
+      baseUrl: config.base_url,
+      instanceName: config.instance_name,
+      apiKey: accessToken,
+    };
     if (messageType === 'template') {
-      const result = await sendTemplateMessage({
-        phoneNumberId: config.phone_number_id,
-        accessToken,
+      // templateRow is looked up by name+language a few lines above this
+      // closure (existing code, unchanged) and may be null if the local
+      // row was deleted after the caller referenced it by name — fall
+      // back to sending contentText verbatim rather than fabricating a
+      // fake MessageTemplate to satisfy renderTemplateMessage's type.
+      if (!templateRow) {
+        const result = await sendTextMessage({ ...evoBase, to: phone, text: contentText ?? '', contextMessageId });
+        return result.messageId;
+      }
+      const rendered = renderTemplateMessage(templateRow, {
+        body: templateParamsTyped?.body ?? templateParams,
+        headerText: templateParamsTyped?.headerText,
+      });
+      if (rendered.kind === 'text') {
+        const result = await sendTextMessage({ ...evoBase, to: phone, text: rendered.text, contextMessageId });
+        return result.messageId;
+      }
+      const result = await sendMediaMessage({
+        ...evoBase,
         to: phone,
-        templateName: templateName!,
-        language: templateLanguage || 'en_US',
-        template: templateRow ?? undefined,
-        messageParams: templateMessageParams ?? undefined,
-        params: templateParams || [],
+        kind: rendered.kind,
+        link: rendered.mediaUrl,
+        caption: rendered.caption,
         contextMessageId,
       });
       return result.messageId;
     }
     if (isMediaKind) {
       const result = await sendMediaMessage({
-        phoneNumberId: config.phone_number_id,
-        accessToken,
+        ...evoBase,
         to: phone,
         kind: messageType as MediaKind,
         link: mediaUrl!,
@@ -361,8 +383,7 @@ export async function sendMessageToConversation(
       const p = interactivePayload!;
       if (p.kind === 'buttons') {
         const result = await sendInteractiveButtons({
-          phoneNumberId: config.phone_number_id,
-          accessToken,
+          ...evoBase,
           to: phone,
           bodyText: p.body,
           headerText: p.header || undefined,
@@ -373,8 +394,7 @@ export async function sendMessageToConversation(
         return result.messageId;
       }
       const result = await sendInteractiveList({
-        phoneNumberId: config.phone_number_id,
-        accessToken,
+        ...evoBase,
         to: phone,
         bodyText: p.body,
         buttonLabel: p.button_label,
@@ -385,13 +405,7 @@ export async function sendMessageToConversation(
       });
       return result.messageId;
     }
-    const result = await sendTextMessage({
-      phoneNumberId: config.phone_number_id,
-      accessToken,
-      to: phone,
-      text: contentText!,
-      contextMessageId,
-    });
+    const result = await sendTextMessage({ ...evoBase, to: phone, text: contentText!, contextMessageId });
     return result.messageId;
   };
 
