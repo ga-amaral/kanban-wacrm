@@ -108,7 +108,7 @@ export async function POST(request: Request) {
 
   try {
     after(runProcessing)
-  } catch {
+  } catch (err) {
     // `after()` requires Next's request-scoped context (an AsyncLocalStorage
     // populated by the framework's request handler). That context doesn't
     // exist when this route is invoked directly — e.g. this file's own
@@ -116,7 +116,12 @@ export async function POST(request: Request) {
     // Next server around it. Fall back to fire-and-forget processing so
     // the 200 is still returned immediately in that case; in production,
     // inside a real request, the `try` above always succeeds and `after()`
-    // handles it instead.
+    // handles it instead. Logged so a genuinely unexpected production
+    // failure of `after()` is visible rather than silently swallowed.
+    console.warn(
+      '[evolution-webhook] after() unavailable, falling back to fire-and-forget:',
+      err instanceof Error ? err.message : err,
+    )
     void runProcessing()
   }
 
@@ -169,6 +174,41 @@ function normalizeStatus(raw: number | string | undefined): string | null {
   return mapped ?? (typeof raw === 'string' ? raw.toLowerCase() : null)
 }
 
+// The happy-path status ladder — pending → sent → delivered → read →
+// replied. Webhook replays must never regress a recipient back down
+// this ladder.
+//
+// `failed` is NOT on this ladder. It's a terminal side branch that is
+// only valid from the early states (pending / sent) — once the
+// recipient has been delivered, read, or replied, a later "failed"
+// status event is refused.
+const RECIPIENT_STATUS_LADDER = ['pending', 'sent', 'delivered', 'read', 'replied'] as const
+
+function ladderLevel(s: string): number {
+  const idx = (RECIPIENT_STATUS_LADDER as readonly string[]).indexOf(s)
+  return idx < 0 ? -1 : idx
+}
+
+/**
+ * Can a recipient transition from `current` to `incoming`?
+ *   - Along the ladder, only forward moves are allowed.
+ *   - `failed` is accepted only from `pending` or `sent`; it's refused
+ *     once the recipient has reached any of the success states.
+ */
+function isValidStatusTransition(current: string, incoming: string): boolean {
+  if (incoming === 'failed') {
+    return current === 'pending' || current === 'sent'
+  }
+  if (current === 'failed') {
+    return false // failed is terminal
+  }
+  const ci = ladderLevel(current)
+  const ii = ladderLevel(incoming)
+  if (ii < 0) return false // unknown incoming status
+  if (ci < 0) return true // unknown current — accept anything on the ladder
+  return ii > ci
+}
+
 async function handleStatusUpdate(data: EvolutionUpdateData) {
   const status = normalizeStatus(data.update?.status)
   if (!status) return
@@ -184,9 +224,10 @@ async function handleStatusUpdate(data: EvolutionUpdateData) {
     .select('id, status')
     .eq('whatsapp_message_id', data.key.id)
     .maybeSingle()
-  if (recipient) {
+  if (recipient && isValidStatusTransition(recipient.status, status)) {
     const update: Record<string, unknown> = { status }
     const now = new Date().toISOString()
+    if (status === 'sent') update.sent_at = now
     if (status === 'delivered') update.delivered_at = now
     if (status === 'read') update.read_at = now
     await supabaseAdmin().from('broadcast_recipients').update(update).eq('id', recipient.id)
@@ -270,6 +311,65 @@ function parseMessageContent(data: EvolutionUpsertData): {
   return { contentText: '[Unsupported message type]', mediaUrl: null, contentType: 'text', interactiveReplyId: null }
 }
 
+/**
+ * If an inbound message's sender is on a still-unreplied
+ * broadcast_recipients row, flip it to `replied` so the reply count
+ * advances on the parent broadcast.
+ *
+ * Runs on a best-effort basis — failures here must not break the
+ * main inbound-message flow, so errors are swallowed with a log.
+ */
+async function flagBroadcastReplyIfAny(accountId: string, contactId: string) {
+  try {
+    // Most recent outbound broadcast in this account that hasn't
+    // been replied to yet. Account-scoped so a shared inbox reply
+    // marks the broadcast as replied regardless of which teammate
+    // sent it.
+    const { data: recs, error } = await supabaseAdmin()
+      .from('broadcast_recipients')
+      .select('id, status, broadcast_id, broadcasts!inner(account_id)')
+      .eq('contact_id', contactId)
+      .eq('broadcasts.account_id', accountId)
+      .in('status', ['sent', 'delivered', 'read'])
+      .order('created_at', { ascending: false })
+      .limit(1)
+
+    if (error || !recs || recs.length === 0) return
+
+    const row = recs[0]
+    const { error: updErr } = await supabaseAdmin()
+      .from('broadcast_recipients')
+      .update({ status: 'replied', replied_at: new Date().toISOString() })
+      .eq('id', row.id)
+
+    if (updErr) {
+      console.error('[evolution-webhook] error marking broadcast recipient replied:', updErr)
+    }
+  } catch (err) {
+    console.error('[evolution-webhook] flagBroadcastReplyIfAny failed:', err)
+  }
+}
+
+/**
+ * Resolve an Evolution/Baileys-side message_id into the matching
+ * internal UUID, scoped to one conversation. Returns null when we
+ * never received the parent (e.g. a swipe-reply to a message older
+ * than this CRM install).
+ */
+async function lookupInternalIdByMetaId(metaId: string, conversationId: string): Promise<string | null> {
+  const { data, error } = await supabaseAdmin()
+    .from('messages')
+    .select('id')
+    .eq('message_id', metaId)
+    .eq('conversation_id', conversationId)
+    .maybeSingle()
+  if (error) {
+    console.error('[evolution-webhook] lookupInternalIdByMetaId failed:', error.message)
+    return null
+  }
+  return data?.id ?? null
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function processMessage(data: EvolutionUpsertData, config: any) {
   // One-time debugging aid for Task 6's Step 6 — remove once your
@@ -289,6 +389,13 @@ async function processMessage(data: EvolutionUpsertData, config: any) {
   const existingContact = await findExistingContact(supabaseAdmin(), accountId, senderPhone)
   let contactRecord = existingContact
   let contactWasCreated = false
+  if (contactRecord && contactName && contactName !== contactRecord.name) {
+    await supabaseAdmin()
+      .from('contacts')
+      .update({ name: contactName, updated_at: new Date().toISOString() })
+      .eq('id', contactRecord.id)
+    contactRecord = { ...contactRecord, name: contactName }
+  }
   if (!contactRecord) {
     const { data: newContact, error: createError } = await supabaseAdmin()
       .from('contacts')
@@ -348,6 +455,19 @@ async function processMessage(data: EvolutionUpsertData, config: any) {
 
   const { contentText, mediaUrl, contentType, interactiveReplyId } = parseMessageContent(data)
 
+  // Resolve swipe-reply context if present. A missing parent is fine —
+  // we just store NULL and the UI renders the message without a quote.
+  // `extendedTextMessage.contextInfo.stanzaId` is Evolution/Baileys'
+  // equivalent of Meta's `message.context.id`.
+  const stanzaId = data.message?.extendedTextMessage?.contextInfo?.stanzaId
+  let replyToInternalId: string | null = null
+  if (stanzaId) {
+    replyToInternalId = await lookupInternalIdByMetaId(stanzaId, conversation.id)
+    if (!replyToInternalId) {
+      console.warn('[evolution-webhook] reply context parent not found:', stanzaId)
+    }
+  }
+
   const ts = data.messageTimestamp
     ? new Date(Number(data.messageTimestamp) * 1000).toISOString()
     : new Date().toISOString()
@@ -368,6 +488,7 @@ async function processMessage(data: EvolutionUpsertData, config: any) {
     message_id: data.key.id,
     status: 'delivered',
     created_at: ts,
+    reply_to_message_id: replyToInternalId,
     interactive_reply_id: interactiveReplyId,
   })
   if (msgError) {
@@ -386,6 +507,11 @@ async function processMessage(data: EvolutionUpsertData, config: any) {
     .eq('id', conversation.id)
 
   await reopenClosedConversation(supabaseAdmin(), conversation)
+
+  // If this contact was a recent broadcast recipient, flag the reply
+  // so the broadcast's `replied_count` advances (via the aggregate
+  // trigger on broadcast_recipients).
+  await flagBroadcastReplyIfAny(accountId, contactRecord.id)
 
   const flowResult = await dispatchInboundToFlows({
     accountId,
