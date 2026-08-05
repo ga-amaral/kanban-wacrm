@@ -157,7 +157,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            'Template row is malformed locally — run "Sync from Meta" in Settings to repair it before broadcasting.',
+            'Template row is malformed locally — edit and re-save it in Settings → Templates to repair it before broadcasting.',
         },
         { status: 500 },
       )

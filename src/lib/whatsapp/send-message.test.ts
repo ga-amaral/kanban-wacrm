@@ -149,6 +149,107 @@ describe('sendMessageToConversation — param validation (pre-DB)', () => {
   });
 });
 
+describe('sendMessageToConversation — template send with a missing local row', () => {
+  it('throws template_not_found instead of silently sending an empty text message', async () => {
+    // Regression test for the final-review finding: when the local
+    // message_templates row can't be found by name+language, the send
+    // core used to fall back to sendTextMessage with contentText ?? ''
+    // — silently sending (and persisting as "sent") an empty message.
+    const sendTextMessage = vi.fn(async () => ({ messageId: 'wamid-should-not-be-called' }));
+    vi.doMock('@/lib/whatsapp/evolution-api', () => ({
+      sendTextMessage,
+      sendMediaMessage: vi.fn(),
+      sendInteractiveButtons: vi.fn(),
+      sendInteractiveList: vi.fn(),
+    }));
+    vi.doMock('@/lib/whatsapp/encryption', () => ({
+      decrypt: vi.fn(() => 'plaintext-token'),
+      encrypt: vi.fn(() => 'enc-token'),
+      isLegacyFormat: vi.fn(() => false),
+    }));
+    vi.doMock('@/lib/flows/admin-client', () => ({
+      supabaseAdmin: () => ({
+        from: () => {
+          const b: Record<string, unknown> = {};
+          const chain = () => b;
+          for (const m of ['update', 'eq', 'select']) b[m] = vi.fn(chain);
+          b.then = (resolve: (v: unknown) => unknown) =>
+            resolve({ data: null, error: null });
+          return b;
+        },
+      }),
+    }));
+    vi.resetModules();
+    const { sendMessageToConversation: send, SendMessageError: Err } = await import(
+      './send-message'
+    );
+
+    function builder(table: string) {
+      const b: Record<string, unknown> = {};
+      const chain = () => b;
+      for (const m of ['select', 'eq', 'update']) b[m] = vi.fn(chain);
+      const result = () => {
+        switch (table) {
+          case 'conversations':
+            return {
+              data: {
+                id: 'cv-1',
+                account_id: 'acct-1',
+                contact: { id: 'contact-1', phone: '+15551234567' },
+              },
+              error: null,
+            };
+          case 'whatsapp_config':
+            return {
+              data: {
+                id: 'cfg-1',
+                account_id: 'acct-1',
+                instance_name: 'INST-1',
+                base_url: 'https://evo.example.com',
+                access_token: 'enc-token',
+              },
+              error: null,
+            };
+          case 'message_templates':
+            return { data: null, error: null }; // row not found
+          default:
+            return { data: null, error: null };
+        }
+      };
+      b.single = vi.fn(() => Promise.resolve(result()));
+      b.maybeSingle = vi.fn(() => Promise.resolve(result()));
+      return b;
+    }
+    const db = { from: vi.fn((t: string) => builder(t)) } as unknown as SupabaseClient;
+
+    await expect(
+      send(db, 'acct-1', {
+        conversationId: 'cv-1',
+        messageType: 'template',
+        templateName: 'missing_template',
+        templateLanguage: 'en_US',
+      })
+    ).rejects.toMatchObject({
+      name: 'SendMessageError',
+      code: 'template_not_found',
+      status: 400,
+    });
+    await expect(
+      send(db, 'acct-1', {
+        conversationId: 'cv-1',
+        messageType: 'template',
+        templateName: 'missing_template',
+        templateLanguage: 'en_US',
+      })
+    ).rejects.toBeInstanceOf(Err);
+    expect(sendTextMessage).not.toHaveBeenCalled();
+    vi.doUnmock('@/lib/whatsapp/evolution-api');
+    vi.doUnmock('@/lib/whatsapp/encryption');
+    vi.doUnmock('@/lib/flows/admin-client');
+    vi.resetModules();
+  });
+});
+
 describe('SendMessageError', () => {
   it('carries a machine code and an HTTP status', () => {
     const e = new SendMessageError('meta_error', 'boom', 502);

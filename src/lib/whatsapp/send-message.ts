@@ -322,7 +322,7 @@ export async function sendMessageToConversation(
     if (data && !isMessageTemplate(data)) {
       throw new SendMessageError(
         'template_malformed',
-        'Template row is malformed locally — run "Sync from Meta" in Settings to repair it.',
+        'Template row is malformed locally — edit and re-save it in Settings → Templates to repair it.',
         500
       );
     }
@@ -342,12 +342,15 @@ export async function sendMessageToConversation(
     if (messageType === 'template') {
       // templateRow is looked up by name+language a few lines above this
       // closure (existing code, unchanged) and may be null if the local
-      // row was deleted after the caller referenced it by name — fall
-      // back to sending contentText verbatim rather than fabricating a
-      // fake MessageTemplate to satisfy renderTemplateMessage's type.
+      // row was deleted after the caller referenced it by name. Fail
+      // loudly rather than silently sending an empty-string text message
+      // (callers sending a template almost never set contentText).
       if (!templateRow) {
-        const result = await sendTextMessage({ ...evoBase, to: phone, text: contentText ?? '', contextMessageId });
-        return result.messageId;
+        throw new SendMessageError(
+          'template_not_found',
+          `Template "${templateName}" not found for this account`,
+          400
+        );
       }
       const rendered = renderTemplateMessage(templateRow, {
         body: templateParamsTyped?.body ?? templateParams,
@@ -438,10 +441,17 @@ export async function sendMessageToConversation(
 
     if (lastError) throw lastError;
   } catch (err) {
+    // A SendMessageError thrown inside `attempt()` (e.g. template_not_found
+    // when the local row is missing) already carries its own code/status —
+    // rethrow it unchanged rather than collapsing it into a generic
+    // meta_error/502, which would lose the 400 and the specific message.
+    if (err instanceof SendMessageError) {
+      throw err;
+    }
     const message =
-      err instanceof Error ? err.message : 'Unknown Meta API error';
-    console.error('[send-message] Meta send failed for all variants:', message);
-    throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502);
+      err instanceof Error ? err.message : 'Unknown Evolution API error';
+    console.error('[send-message] Evolution API send failed for all variants:', message);
+    throw new SendMessageError('meta_error', `Evolution API error: ${message}`, 502);
   }
 
   if (workingPhone !== sanitizedPhone) {
@@ -484,7 +494,7 @@ export async function sendMessageToConversation(
     console.error('[send-message] error inserting sent message:', msgError);
     throw new SendMessageError(
       'db_error',
-      `Message sent to Meta but failed to save to DB: ${msgError.message}`,
+      `Message sent to Evolution API but failed to save to DB: ${msgError.message}`,
       500
     );
   }

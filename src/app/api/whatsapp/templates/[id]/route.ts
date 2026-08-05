@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import {
+  validateBody,
+  validateFooter,
+  validateHeader,
+} from '@/lib/whatsapp/template-validators'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -19,8 +24,28 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const accountId = await resolveAccountId(supabase, user.id)
   if (!accountId) return NextResponse.json({ error: 'Your profile is not linked to an account.' }, { status: 403 })
 
-  const payload = await request.json()
+  let payload: Record<string, unknown>
+  try {
+    payload = await request.json()
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 })
+  }
   if (!payload.body_text) return NextResponse.json({ error: 'body_text is required' }, { status: 400 })
+
+  // Validate at save time — see POST route for why (avoids a
+  // header-media-URL crash surfacing later, per-recipient, at send time).
+  try {
+    validateBody(payload.body_text as string)
+    validateFooter(payload.footer_text as string | undefined)
+    validateHeader({
+      header_type: payload.header_type as 'text' | 'image' | 'video' | 'document' | undefined,
+      header_content: payload.header_content as string | undefined,
+      header_media_url: payload.header_media_url as string | undefined,
+    })
+  } catch (validationError) {
+    const message = validationError instanceof Error ? validationError.message : 'Invalid template.'
+    return NextResponse.json({ error: message }, { status: 400 })
+  }
 
   const { data: row, error } = await supabase
     .from('message_templates')

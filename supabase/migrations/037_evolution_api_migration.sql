@@ -71,3 +71,22 @@ ALTER TABLE message_templates
   DROP COLUMN IF EXISTS last_submitted_at,
   DROP COLUMN IF EXISTS header_handle,
   DROP COLUMN IF EXISTS buttons;
+
+-- ============================================================
+-- SAFETY: force every pre-existing row into 'disconnected'
+-- ============================================================
+-- Any account that had a working Meta connection before this
+-- migration now has instance_name = the old Meta phone-number-id
+-- string, access_token = the encrypted Meta token, and base_url = ''
+-- (just backfilled above with a default of ''). None of that is a
+-- valid Evolution API connection, but `status` was left untouched by
+-- the rename above — so without this, Settings would keep claiming
+-- "connected" while every real send/webhook silently fails against an
+-- empty base URL / wrong instance name / wrong token.
+--
+-- We deliberately do NOT null out instance_name/access_token/base_url
+-- themselves (instance_name is NOT NULL + UNIQUE, access_token is NOT
+-- NULL) — forcing status to 'disconnected' alone is sufficient to make
+-- the UI honest and prompt the user to re-save real Evolution
+-- credentials.
+UPDATE whatsapp_config SET status = 'disconnected' WHERE status <> 'disconnected';
