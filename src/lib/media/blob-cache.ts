@@ -3,12 +3,13 @@
  *
  * A `messages.media_url` is one of two very different things:
  *
- *   1. INBOUND — `/api/whatsapp/media/<mediaId>`, our own auth-gated proxy
- *      (`src/app/api/whatsapp/media/[mediaId]/route.ts`). Meta only hands
- *      the bytes to a request carrying the account's access token, so the
- *      browser can't reach them on its own, and `next.config.ts` puts
- *      `Cache-Control: no-store` on every `/api/*` response, so nothing
- *      caches them at the HTTP layer either.
+ *   1. INBOUND (legacy, pre-Evolution-API messages only) —
+ *      `/api/whatsapp/media/<mediaId>`, our own auth-gated proxy. That
+ *      route has been removed (media now arrives inline from Evolution
+ *      API as a `data:` URI or a direct URL stored straight in
+ *      `media_url`, which never matches `PROXY_PREFIX`), but old rows
+ *      written before the migration may still carry this prefix, so
+ *      `isProxiedMediaUrl` keeps recognizing it defensively.
  *
  *   2. OUTBOUND — a public `chat-media` bucket URL (migration 023). Plain
  *      https that the browser fetches and caches like any other image.
