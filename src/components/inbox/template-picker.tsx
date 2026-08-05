@@ -27,7 +27,6 @@ import { useTranslations } from "next-intl";
 export interface TemplateSendValues {
   body: string[];
   headerText?: string;
-  buttonParams?: Record<number, string>;
 }
 
 interface TemplatePickerProps {
@@ -44,34 +43,21 @@ function renderBodyPreview(body: string, params: string[]): string {
   });
 }
 
-interface UrlButtonSlot {
-  index: number;
-  text: string;
-  url: string;
-}
-
 /**
- * Templates may need values for: body variables, a text-header
- * variable, and per-URL-button suffixes. Collect them all so the
- * send-message path doesn't 400 on missing parameters.
+ * Templates may need values for: body variables and a text-header
+ * variable. Collect them so the send-message path doesn't 400 on
+ * missing parameters.
  */
 function collectVariableSlots(template: MessageTemplate): {
   bodyVars: number[];
   headerVarCount: number;
-  urlButtonSlots: UrlButtonSlot[];
 } {
   const bodyVars = extractVariableIndices(template.body_text);
   const headerVarCount =
     template.header_type === "text" && template.header_content
       ? extractVariableIndices(template.header_content).length
       : 0;
-  const urlButtonSlots: UrlButtonSlot[] = [];
-  (template.buttons ?? []).forEach((b, i) => {
-    if (b.type === "URL" && extractVariableIndices(b.url).length > 0) {
-      urlButtonSlots.push({ index: i, text: b.text, url: b.url });
-    }
-  });
-  return { bodyVars, headerVarCount, urlButtonSlots };
+  return { bodyVars, headerVarCount };
 }
 
 export function TemplatePicker({
@@ -86,7 +72,6 @@ export function TemplatePicker({
   const [selected, setSelected] = useState<MessageTemplate | null>(null);
   const [params, setParams] = useState<string[]>([]);
   const [headerText, setHeaderText] = useState<string>("");
-  const [buttonParams, setButtonParams] = useState<Record<number, string>>({});
 
   useEffect(() => {
     if (!open) return;
@@ -110,11 +95,10 @@ export function TemplatePicker({
       // Scope by RLS (message_templates_select → is_account_member), NOT by
       // user_id. Templates are account-owned, so filtering on the caller's
       // user_id hid templates that a teammate created — leaving them unable
-      // to send approved templates in a shared account.
+      // to send templates in a shared account.
       const { data, error } = await supabase
         .from("message_templates")
         .select("*")
-        .eq("status", "APPROVED")
         .order("created_at", { ascending: false });
 
       if (cancelled) return;
@@ -136,7 +120,6 @@ export function TemplatePicker({
     setSelected(null);
     setParams([]);
     setHeaderText("");
-    setButtonParams({});
   }
 
   function handleOpenChange(next: boolean) {
@@ -147,9 +130,7 @@ export function TemplatePicker({
   function pickTemplate(template: MessageTemplate) {
     const slots = collectVariableSlots(template);
     const noInputsNeeded =
-      slots.bodyVars.length === 0 &&
-      slots.headerVarCount === 0 &&
-      slots.urlButtonSlots.length === 0;
+      slots.bodyVars.length === 0 && slots.headerVarCount === 0;
     if (noInputsNeeded) {
       onSelect(template, { body: [] });
       handleOpenChange(false);
@@ -158,18 +139,12 @@ export function TemplatePicker({
     setSelected(template);
     setParams(new Array(slots.bodyVars.length).fill(""));
     setHeaderText("");
-    setButtonParams({});
   }
 
   function confirm() {
     if (!selected) return;
     const values: TemplateSendValues = { body: params };
     if (headerText.trim()) values.headerText = headerText.trim();
-    if (Object.keys(buttonParams).length > 0) {
-      values.buttonParams = Object.fromEntries(
-        Object.entries(buttonParams).map(([k, v]) => [Number(k), v.trim()]),
-      );
-    }
     onSelect(selected, values);
     handleOpenChange(false);
   }
@@ -182,10 +157,7 @@ export function TemplatePicker({
     !!selected &&
     !!slots &&
     slots.bodyVars.every((_, i) => (params[i] ?? "").trim().length > 0) &&
-    (slots.headerVarCount === 0 || headerText.trim().length > 0) &&
-    slots.urlButtonSlots.every(
-      (s) => (buttonParams[s.index] ?? "").trim().length > 0,
-    );
+    (slots.headerVarCount === 0 || headerText.trim().length > 0);
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -287,27 +259,6 @@ export function TemplatePicker({
                   placeholder={t("bodyValuePlaceholder", { val: `{{${v}}}` })}
                   className="border-border bg-muted text-foreground placeholder:text-muted-foreground"
                 />
-              </div>
-            ))}
-            {slots?.urlButtonSlots.map((slot) => (
-              <div key={slot.index} className="space-y-1">
-                <Label className="text-xs text-popover-foreground">
-                  {`URL button "${slot.text}" — value for `}{`{{1}}`}
-                </Label>
-                <Input
-                  value={buttonParams[slot.index] ?? ""}
-                  onChange={(e) =>
-                    setButtonParams((prev) => ({
-                      ...prev,
-                      [slot.index]: e.target.value,
-                    }))
-                  }
-                  placeholder={t("urlSuffixValuePlaceholder")}
-                  className="border-border bg-muted text-foreground placeholder:text-muted-foreground"
-                />
-                <p className="text-[10px] text-muted-foreground break-all">
-                  {t("finalUrl", { url: slot.url.replace(/\{\{1\}\}/g, buttonParams[slot.index] || "{{1}}") })}
-                </p>
               </div>
             ))}
           </div>

@@ -6,11 +6,7 @@ import {
   Plus,
   Trash2,
   Loader2,
-  RefreshCw,
-  AlertCircle,
-  X,
   Pencil,
-  RotateCcw,
   Upload,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
@@ -44,10 +40,8 @@ import {
 } from '@/components/ui/select';
 import type {
   MessageTemplate,
-  TemplateButton,
   TemplateSampleValues,
 } from '@/types';
-import { templateStatusConfig } from '@/lib/template-status';
 import {
   extractVariableIndices,
   TEMPLATE_LIMITS,
@@ -74,7 +68,6 @@ interface TemplateFormData {
   body_text: string;
   body_samples: string[];
   footer_text: string;
-  buttons: TemplateButton[];
 }
 
 const emptyForm: TemplateFormData = {
@@ -88,7 +81,6 @@ const emptyForm: TemplateFormData = {
   body_text: '',
   body_samples: [],
   footer_text: '',
-  buttons: [],
 };
 
 const COMMON_LANGUAGE_CODES = [
@@ -111,19 +103,6 @@ const COMMON_LANGUAGE_CODES = [
   'lt',
 ];
 
-function emptyButton(type: TemplateButton['type']): TemplateButton {
-  switch (type) {
-    case 'QUICK_REPLY':
-      return { type: 'QUICK_REPLY', text: '' };
-    case 'URL':
-      return { type: 'URL', text: '', url: '' };
-    case 'PHONE_NUMBER':
-      return { type: 'PHONE_NUMBER', text: '', phone_number: '' };
-    case 'COPY_CODE':
-      return { type: 'COPY_CODE', text: '', example: '' };
-  }
-}
-
 export function TemplateManager() {
   const t = useTranslations('Settings.templates');
   const supabase = createClient();
@@ -133,21 +112,18 @@ export function TemplateManager() {
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [syncing, setSyncing] = useState(false);
   const [form, setForm] = useState<TemplateFormData>(emptyForm);
   // Non-null when the dialog is editing an existing row — switches the
-  // submit handler from POST /submit to PATCH /[id] and changes the
-  // dialog title + CTA. Set to the template id to pre-fill from a row.
+  // save handler from POST (create) to PATCH /[id] (update) and changes
+  // the dialog title + CTA. Set to the template id to pre-fill from a row.
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  // Template selected for the confirm-delete dialog. The destructive
-  // action goes through this two-step so a slip on the trash icon
-  // doesn't take the template off Meta as well as locally.
+  // Template selected for the confirm-delete dialog — a slip on the
+  // trash icon shouldn't delete a template without a second step.
   const [templateToDelete, setTemplateToDelete] =
     useState<MessageTemplate | null>(null);
   // Header-image upload (issue #230). Uploads to the account-scoped
-  // chat-media bucket and stores the public URL in header_media_url; the
-  // submit route turns that into a Meta Resumable-Upload handle.
+  // chat-media bucket and stores the public URL in header_media_url.
   const [uploadingHeader, setUploadingHeader] = useState(false);
   const headerFileRef = useRef<HTMLInputElement>(null);
 
@@ -205,7 +181,7 @@ export function TemplateManager() {
     }
   }
 
-  function buildSubmitPayload() {
+  function buildTemplatePayload() {
     const sample_values: TemplateSampleValues = {};
     if (form.body_samples.some((v) => v.trim())) {
       sample_values.body = form.body_samples.map((v) => v.trim());
@@ -227,7 +203,6 @@ export function TemplateManager() {
           : undefined,
       body_text: form.body_text.trim(),
       footer_text: form.footer_text.trim() || undefined,
-      buttons: form.buttons.length > 0 ? form.buttons : undefined,
       sample_values:
         Object.keys(sample_values).length > 0 ? sample_values : undefined,
     };
@@ -246,7 +221,6 @@ export function TemplateManager() {
       body_text: template.body_text,
       body_samples: template.sample_values?.body ?? [],
       footer_text: template.footer_text ?? '',
-      buttons: template.buttons ?? [],
     });
     setDialogOpen(true);
   }
@@ -257,89 +231,30 @@ export function TemplateManager() {
     setDialogOpen(true);
   }
 
-  async function handleSubmit() {
-    // AUTHENTICATION is blocked by the persistent banner + disabled
-    // submit button; this is a defensive second line of defense.
-    if (form.category === 'Authentication') return;
+  async function handleSave() {
     try {
       setSubmitting(true);
       const isEdit = editingId !== null;
-      const url = isEdit
-        ? `/api/whatsapp/templates/${editingId}`
-        : '/api/whatsapp/templates/submit';
+      const url = isEdit ? `/api/whatsapp/templates/${editingId}` : '/api/whatsapp/templates';
       const res = await fetch(url, {
         method: isEdit ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildSubmitPayload()),
+        body: JSON.stringify(buildTemplatePayload()),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(
-          data?.error || `${isEdit ? 'Edit' : 'Submit'} failed (HTTP ${res.status})`,
-        );
+        throw new Error(data?.error || `${isEdit ? 'Update' : 'Create'} failed (HTTP ${res.status})`);
       }
-      // Refresh first, then close — re-opening the dialog
-      // immediately should not show a stale list.
       if (user) await fetchTemplates(user.id);
-      toast.success(
-        data.dry_run
-          ? isEdit
-            ? t('toastSaveEditDry')
-            : t('toastSaveNewDry')
-          : isEdit
-            ? t('toastSubmitEditSuccess')
-            : t('toastSubmitNewSuccess'),
-      );
+      toast.success(isEdit ? t('toastSubmitEditSuccess') : t('toastSubmitNewSuccess'));
       setDialogOpen(false);
       setForm(emptyForm);
       setEditingId(null);
     } catch (err) {
-      console.error('Submit error:', err);
+      console.error('Save error:', err);
       toast.error(err instanceof Error ? err.message : t('toastSubmitFailed'));
     } finally {
       setSubmitting(false);
-    }
-  }
-
-  async function handleSyncFromMeta() {
-    if (!user) return;
-    setSyncing(true);
-    try {
-      const res = await fetch('/api/whatsapp/templates/sync', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || `Sync failed (HTTP ${res.status})`);
-      }
-      toast.success(
-        t('toastSyncCount', { total: data.total }) +
-          (data.inserted || data.updated
-            ? t('toastSyncDetails', { inserted: data.inserted, updated: data.updated })
-            : ''),
-      );
-      if (Array.isArray(data.errors) && data.errors.length > 0) {
-        const preview = data.errors.slice(0, 3).map(
-          (e: { name: string; language: string; message: string }) =>
-            `${e.name} (${e.language})`,
-        );
-        const suffix =
-          data.errors.length > 3 ? `, +${data.errors.length - 3} more` : '';
-        toast.error(t('toastSyncFailed', { preview: preview.join(', ') + suffix }));
-      }
-      if (data.truncated) {
-        // Use error (not warning) so the message survives long
-        // enough to read — sonner's `warning` auto-dismisses on
-        // the same short timer as `success`.
-        toast.error(
-          t('toastSyncTruncated'),
-          { duration: 10000 },
-        );
-      }
-      await fetchTemplates(user.id);
-    } catch (err) {
-      console.error('Template sync error:', err);
-      toast.error(err instanceof Error ? err.message : t('toastSyncError'));
-    } finally {
-      setSyncing(false);
     }
   }
 
@@ -348,9 +263,6 @@ export function TemplateManager() {
     if (!target || deletingId) return;
     setDeletingId(target.id);
     try {
-      // Route handler scopes the Meta delete via hsm_id (so sibling
-      // language variants survive) and falls through to remove the
-      // local row. Local-only rows skip the Meta call.
       const res = await fetch(`/api/whatsapp/templates/${target.id}`, {
         method: 'DELETE',
       });
@@ -367,84 +279,6 @@ export function TemplateManager() {
     } finally {
       setDeletingId(null);
     }
-  }
-
-  // The patch type unions every field across button variants. The
-  // conditional rendering below ensures only fields valid for the
-  // current button's `type` reach this function, so the runtime
-  // assertion + per-type spread preserves discriminated-union
-  // invariants without forcing every call site to thread the type
-  // through generics (which TS can't infer from a partial literal).
-  type ButtonPatch = {
-    text?: string;
-    url?: string;
-    phone_number?: string;
-    example?: string;
-  };
-  function updateButton(index: number, patch: ButtonPatch) {
-    setForm((prev) => {
-      const current = prev.buttons[index];
-      if (!current) return prev;
-      const next = [...prev.buttons];
-      // Per-variant spread keeps the discriminant pinned. Switch
-      // exhaustiveness is enforced by TypeScript.
-      switch (current.type) {
-        case 'QUICK_REPLY':
-          next[index] = {
-            ...current,
-            ...(patch.text !== undefined && { text: patch.text }),
-          };
-          break;
-        case 'URL':
-          next[index] = {
-            ...current,
-            ...(patch.text !== undefined && { text: patch.text }),
-            ...(patch.url !== undefined && { url: patch.url }),
-            ...(patch.example !== undefined && { example: patch.example }),
-          };
-          break;
-        case 'PHONE_NUMBER':
-          next[index] = {
-            ...current,
-            ...(patch.text !== undefined && { text: patch.text }),
-            ...(patch.phone_number !== undefined && {
-              phone_number: patch.phone_number,
-            }),
-          };
-          break;
-        case 'COPY_CODE':
-          next[index] = {
-            ...current,
-            ...(patch.text !== undefined && { text: patch.text }),
-            ...(patch.example !== undefined && { example: patch.example }),
-          };
-          break;
-      }
-      return { ...prev, buttons: next };
-    });
-  }
-
-  function changeButtonType(index: number, type: TemplateButton['type']) {
-    setForm((prev) => {
-      const next = [...prev.buttons];
-      next[index] = emptyButton(type);
-      return { ...prev, buttons: next };
-    });
-  }
-
-  function removeButton(index: number) {
-    setForm((prev) => ({
-      ...prev,
-      buttons: prev.buttons.filter((_, i) => i !== index),
-    }));
-  }
-
-  function addButton() {
-    if (form.buttons.length >= TEMPLATE_LIMITS.maxButtonsTotal) return;
-    setForm((prev) => ({
-      ...prev,
-      buttons: [...prev.buttons, emptyButton('QUICK_REPLY')],
-    }));
   }
 
   if (loading) {
@@ -488,15 +322,6 @@ export function TemplateManager() {
         description={t('description')}
         action={
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              onClick={handleSyncFromMeta}
-              disabled={syncing}
-              title={t('syncTitle')}
-            >
-              <RefreshCw className={`size-4 ${syncing ? 'animate-spin' : ''}`} />
-              {syncing ? t('syncing') : t('syncFromMeta')}
-            </Button>
             <Button onClick={openCreate}>
               <Plus className="size-4" />
               {t('newTemplate')}
@@ -517,8 +342,6 @@ export function TemplateManager() {
       ) : (
         <div className="grid gap-3 xl:grid-cols-2">
           {templates.map((template) => {
-            const statusKey = template.status || 'DRAFT';
-            const status = templateStatusConfig[statusKey];
             return (
               <Card key={template.id}>
                 <CardContent className="flex items-start justify-between pt-4">
@@ -530,26 +353,9 @@ export function TemplateManager() {
                       >
                         {template.category}
                       </Badge>
-                      <Badge className={`text-xs border ${status.classes}`}>
-                        {status.label}
-                      </Badge>
                       {template.language && (
                         <span className="text-xs text-muted-foreground uppercase">
                           {template.language}
-                        </span>
-                      )}
-                      {template.quality_score && (
-                        <span
-                          className={`text-[10px] uppercase font-medium ${
-                            template.quality_score === 'GREEN'
-                              ? 'text-emerald-400'
-                              : template.quality_score === 'YELLOW'
-                                ? 'text-yellow-400'
-                                : 'text-red-400'
-                          }`}
-                          title="Meta quality score"
-                        >
-                          {template.quality_score}
                         </span>
                       )}
                     </div>
@@ -561,57 +367,26 @@ export function TemplateManager() {
                         {template.footer_text}
                       </p>
                     )}
-                    {(template.rejection_reason || template.submission_error) && (
-                      <div className="flex items-start gap-1.5 text-xs text-red-400 bg-red-950/20 border border-red-900/40 rounded px-2 py-1.5">
-                        <AlertCircle className="size-3.5 mt-0.5 shrink-0" />
-                        <span>
-                          {template.rejection_reason || template.submission_error}
-                        </span>
-                      </div>
-                    )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0 ml-2">
-                    {statusKey === 'APPROVED' && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openEdit(template)}
-                        title={t('editTitle')}
-                        aria-label={t('editLabel')}
-                        className="text-muted-foreground hover:text-primary hover:bg-primary/10 h-8 px-2"
-                      >
-                        <Pencil className="size-3.5" />
-                        {t('edit')}
-                      </Button>
-                    )}
-                    {(statusKey === 'REJECTED' || statusKey === 'PAUSED') && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openEdit(template)}
-                        title={t('resubmitTitle')}
-                        aria-label={t('resubmitLabel')}
-                        className="text-muted-foreground hover:text-primary hover:bg-primary/10 h-8 px-2"
-                      >
-                        <RotateCcw className="size-3.5" />
-                        {t('resubmit')}
-                      </Button>
-                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => openEdit(template)}
+                      title={t('editTitle')}
+                      aria-label={t('editLabel')}
+                      className="text-muted-foreground hover:text-primary hover:bg-primary/10 h-8 px-2"
+                    >
+                      <Pencil className="size-3.5" />
+                      {t('edit')}
+                    </Button>
                     <Button
                       variant="ghost"
                       size="icon"
                       onClick={() => setTemplateToDelete(template)}
                       disabled={deletingId === template.id}
-                      aria-label={
-                        template.meta_template_id
-                          ? t('deleteMetaLocallyAria')
-                          : t('deleteLocallyAria')
-                      }
-                      title={
-                        template.meta_template_id
-                          ? t('deleteMetaLocallyTitle')
-                          : t('deleteLocallyTitle')
-                      }
+                      aria-label={t('deleteLocallyAria')}
+                      title={t('deleteLocallyTitle')}
                       className="text-muted-foreground hover:text-red-400 hover:bg-red-950/30 h-8 w-8"
                     >
                       {deletingId === template.id ? (
@@ -649,13 +424,6 @@ export function TemplateManager() {
                 : t('dialogNewDesc')}
             </DialogDescription>
           </DialogHeader>
-
-          {form.category === 'Authentication' && (
-            <div className="flex items-start gap-2 rounded border border-amber-700/40 bg-amber-950/30 px-3 py-2 text-xs text-amber-300">
-              <AlertCircle className="size-4 mt-0.5 shrink-0" />
-              <p>{t.rich('authWarning', { bold: (chunks) => <strong>{chunks}</strong> })}</p>
-            </div>
-          )}
 
           <div className="space-y-4 py-2">
             <div className="space-y-2">
@@ -918,139 +686,6 @@ export function TemplateManager() {
               />
             </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-muted-foreground">{t('buttons')}</Label>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={addButton}
-                  disabled={form.buttons.length >= TEMPLATE_LIMITS.maxButtonsTotal}
-                  className="border-border bg-transparent text-muted-foreground hover:bg-muted h-7 text-xs"
-                >
-                  <Plus className="size-3" />
-                  {t('addButton')}
-                </Button>
-              </div>
-              {form.buttons.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">
-                  {t('buttonsLimit', { max: TEMPLATE_LIMITS.maxButtonsTotal })}
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {form.buttons.map((btn, i) => (
-                    <div
-                      key={i}
-                      className="space-y-2 rounded border border-border bg-muted/50 p-2"
-                    >
-                      <div className="flex items-center gap-2">
-                        <Select
-                          value={btn.type}
-                          onValueChange={(val) => {
-                            // Same null guard as the Header Select
-                            // (per PR 148): @base-ui Select fires
-                            // onValueChange(null) on deselect.
-                            if (!val) return;
-                            changeButtonType(i, val as TemplateButton['type']);
-                          }}
-                        >
-                          <SelectTrigger className="w-40 bg-muted border-border text-foreground h-8 text-xs">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent className="bg-popover border-border">
-                            <SelectItem
-                              value="QUICK_REPLY"
-                              className="text-popover-foreground focus:bg-muted focus:text-popover-foreground"
-                            >
-                              {t('btnQuickReply')}
-                            </SelectItem>
-                            <SelectItem
-                              value="URL"
-                              className="text-popover-foreground focus:bg-muted focus:text-popover-foreground"
-                            >
-                              {t('btnUrl')}
-                            </SelectItem>
-                            <SelectItem
-                              value="PHONE_NUMBER"
-                              className="text-popover-foreground focus:bg-muted focus:text-popover-foreground"
-                            >
-                              {t('btnPhone')}
-                            </SelectItem>
-                            <SelectItem
-                              value="COPY_CODE"
-                              className="text-popover-foreground focus:bg-muted focus:text-popover-foreground"
-                            >
-                              {t('btnCopyCode')}
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                        <Input
-                          placeholder={t('btnLabelPlaceholder')}
-                          value={btn.text}
-                          maxLength={TEMPLATE_LIMITS.buttonTextMaxLength}
-                          onChange={(e) =>
-                            updateButton(i, { text: e.target.value })
-                          }
-                          className="flex-1 bg-muted border-border text-foreground placeholder:text-muted-foreground h-8 text-xs"
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => removeButton(i)}
-                          className="text-muted-foreground hover:text-red-400 hover:bg-red-950/30 size-7"
-                        >
-                          <X className="size-3.5" />
-                        </Button>
-                      </div>
-                      {btn.type === 'URL' && (
-                        <div className="space-y-1 pl-1">
-                          <Input
-                            placeholder={t('urlPlaceholder')}
-                            value={btn.url}
-                            onChange={(e) =>
-                              updateButton(i, { url: e.target.value })
-                            }
-                            className="bg-muted border-border text-foreground placeholder:text-muted-foreground h-8 text-xs"
-                          />
-                          {extractVariableIndices(btn.url).length > 0 && (
-                            <Input
-                              placeholder={t('urlSamplePlaceholder')}
-                              value={btn.example ?? ''}
-                              onChange={(e) =>
-                                updateButton(i, { example: e.target.value })
-                              }
-                              className="bg-muted border-border text-foreground placeholder:text-muted-foreground h-8 text-xs"
-                            />
-                          )}
-                        </div>
-                      )}
-                      {btn.type === 'PHONE_NUMBER' && (
-                        <Input
-                          placeholder={t('phonePlaceholder')}
-                          value={btn.phone_number}
-                          onChange={(e) =>
-                            updateButton(i, { phone_number: e.target.value })
-                          }
-                          className="bg-muted border-border text-foreground placeholder:text-muted-foreground h-8 text-xs"
-                        />
-                      )}
-                      {btn.type === 'COPY_CODE' && (
-                        <Input
-                          placeholder={t('codePlaceholder')}
-                          value={btn.example}
-                          onChange={(e) =>
-                            updateButton(i, { example: e.target.value })
-                          }
-                          className="bg-muted border-border text-foreground placeholder:text-muted-foreground h-8 text-xs"
-                        />
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
 
           <DialogFooter className="bg-popover border-border">
@@ -1062,8 +697,8 @@ export function TemplateManager() {
               {t('cancel')}
             </Button>
             <Button
-              onClick={handleSubmit}
-              disabled={submitting || form.category === 'Authentication'}
+              onClick={handleSave}
+              disabled={submitting}
               className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {submitting ? (
@@ -1081,9 +716,7 @@ export function TemplateManager() {
         </DialogContent>
       </Dialog>
 
-      {/* Confirm-delete dialog. Surfacing the meta_template_id case
-          separately so users understand a real Meta delete is happening,
-          not just a local cleanup. */}
+      {/* Confirm-delete dialog. */}
       <Dialog
         open={templateToDelete !== null}
         onOpenChange={(open) => {
@@ -1094,9 +727,7 @@ export function TemplateManager() {
           <DialogHeader>
             <DialogTitle className="text-popover-foreground">{t('deleteDialogTitle')}</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              {templateToDelete?.meta_template_id
-                ? t('deleteMetaDesc', { name: templateToDelete.name })
-                : t('deleteLocalDesc', { name: templateToDelete?.name || '' })}
+              {t('deleteLocalDesc', { name: templateToDelete?.name || '' })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="bg-popover border-border">

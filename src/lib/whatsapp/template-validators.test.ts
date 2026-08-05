@@ -3,7 +3,6 @@ import {
   extractVariableIndices,
   TEMPLATE_LIMITS,
   validateBody,
-  validateButtons,
   validateFooter,
   validateHeader,
   validateSampleValues,
@@ -94,9 +93,9 @@ describe('validateHeader', () => {
       validateHeader({ header_type: 'text', header_content: 'Hello {{2}}' }),
     ).toThrow(/must be \{\{1\}\}/);
   });
-  it('image header requires a URL or handle', () => {
+  it('image header requires a URL', () => {
     expect(() => validateHeader({ header_type: 'image' })).toThrow(
-      /requires either/,
+      /requires a public sample URL/,
     );
   });
   it('image header accepts a URL', () => {
@@ -114,109 +113,6 @@ describe('validateHeader', () => {
         header_media_url: 'not a url',
       }),
     ).toThrow(/valid URL/);
-  });
-});
-
-describe('validateButtons', () => {
-  it('accepts undefined / empty', () => {
-    expect(() => validateButtons(undefined)).not.toThrow();
-    expect(() => validateButtons([])).not.toThrow();
-  });
-  it('rejects > 10 buttons', () => {
-    const tooMany = Array.from({ length: 11 }, () => ({
-      type: 'QUICK_REPLY' as const,
-      text: 'Hi',
-    }));
-    expect(() => validateButtons(tooMany)).toThrow(/at most 10 buttons/);
-  });
-  it('rejects > 2 URL buttons', () => {
-    expect(() =>
-      validateButtons([
-        { type: 'URL', text: 'a', url: 'https://x' },
-        { type: 'URL', text: 'b', url: 'https://x' },
-        { type: 'URL', text: 'c', url: 'https://x' },
-      ]),
-    ).toThrow(/At most 2 URL/);
-  });
-  it('rejects > 1 PHONE_NUMBER', () => {
-    expect(() =>
-      validateButtons([
-        { type: 'PHONE_NUMBER', text: 'a', phone_number: '+1' },
-        { type: 'PHONE_NUMBER', text: 'b', phone_number: '+2' },
-      ]),
-    ).toThrow(/At most 1 PHONE_NUMBER/);
-  });
-  it('rejects > 1 COPY_CODE', () => {
-    expect(() =>
-      validateButtons([
-        { type: 'COPY_CODE', text: 'a', example: 'X' },
-        { type: 'COPY_CODE', text: 'b', example: 'Y' },
-      ]),
-    ).toThrow(/At most 1 COPY_CODE/);
-  });
-  it('rejects QUICK_REPLY interleaved with CTA buttons', () => {
-    expect(() =>
-      validateButtons([
-        { type: 'QUICK_REPLY', text: 'A' },
-        { type: 'URL', text: 'B', url: 'https://x' },
-        { type: 'QUICK_REPLY', text: 'C' },
-      ]),
-    ).toThrow(/cannot be interleaved/);
-  });
-  it('accepts QUICK_REPLY then CTA in correct order', () => {
-    expect(() =>
-      validateButtons([
-        { type: 'QUICK_REPLY', text: 'A' },
-        { type: 'QUICK_REPLY', text: 'B' },
-        { type: 'URL', text: 'C', url: 'https://x' },
-      ]),
-    ).not.toThrow();
-  });
-  it('rejects empty button text', () => {
-    expect(() =>
-      validateButtons([{ type: 'QUICK_REPLY', text: '' }]),
-    ).toThrow(/missing text/);
-  });
-  it('rejects URL button without url', () => {
-    expect(() =>
-      validateButtons([{ type: 'URL', text: 'Go', url: '' }]),
-    ).toThrow(/missing url/);
-  });
-  it('rejects URL button with invalid url', () => {
-    expect(() =>
-      validateButtons([{ type: 'URL', text: 'Go', url: 'not-a-url' }]),
-    ).toThrow(/invalid url/);
-  });
-  it('rejects URL with {{1}} but no example', () => {
-    expect(() =>
-      validateButtons([
-        { type: 'URL', text: 'Go', url: 'https://x/{{1}}' },
-      ]),
-    ).toThrow(/Meta requires an example/);
-  });
-  it('rejects URL with non-{{1}} variable', () => {
-    expect(() =>
-      validateButtons([
-        {
-          type: 'URL',
-          text: 'Go',
-          url: 'https://x/{{2}}',
-          example: 'foo',
-        },
-      ]),
-    ).toThrow(/must be \{\{1\}\}/);
-  });
-  it('rejects PHONE_NUMBER without phone_number', () => {
-    expect(() =>
-      validateButtons([
-        { type: 'PHONE_NUMBER', text: 'Call', phone_number: '' },
-      ]),
-    ).toThrow(/missing phone_number/);
-  });
-  it('rejects COPY_CODE without example', () => {
-    expect(() =>
-      validateButtons([{ type: 'COPY_CODE', text: 'Copy', example: '' }]),
-    ).toThrow(/missing example/);
   });
 });
 

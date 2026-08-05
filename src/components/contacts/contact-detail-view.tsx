@@ -344,7 +344,6 @@ export function ContactDetailView({
           template_message_params: {
             body: values.body,
             headerText: values.headerText,
-            buttonParams: values.buttonParams,
           },
           template_params: values.body,
         }),
