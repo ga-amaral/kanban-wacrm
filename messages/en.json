@@ -1412,8 +1412,8 @@
       "cancel": "Cancel",
       "saving": "Saving…",
       "submitting": "Submitting…",
-      "saveResubmit": "Save & Resubmit",
-      "submitApproval": "Submit for Approval",
+      "saveResubmit": "Save Changes",
+      "submitApproval": "Create Template",
       
       "deleteDialogTitle": "Delete template?",
       "deleteMetaDesc": "\"{name}\" will be deleted from Meta and from wacrm. Active broadcasts using this template will start failing on their next send. This can't be undone.",

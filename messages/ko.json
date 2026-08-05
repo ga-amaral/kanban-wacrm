@@ -1412,8 +1412,8 @@
       "cancel": "취소",
       "saving": "저장 중…",
       "submitting": "제출 중…",
-      "saveResubmit": "저장 & 재제출",
-      "submitApproval": "승인 요청",
+      "saveResubmit": "변경사항 저장",
+      "submitApproval": "템플릿 생성",
 
       "deleteDialogTitle": "템플릿을 삭제하시겠습니까?",
       "deleteMetaDesc": "\"{name}\"이(가) Meta와 wacrm에서 삭제됩니다. 이 템플릿을 사용하는 활성 브로드캐스트는 다음 전송부터 실패하기 시작합니다. 되돌릴 수 없습니다.",
