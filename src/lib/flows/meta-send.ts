@@ -6,7 +6,7 @@ import {
   type InteractiveButton,
   type InteractiveListSection,
   type MediaKind,
-} from '@/lib/whatsapp/meta-api'
+} from '@/lib/whatsapp/evolution-api'
 import type { InteractiveMessagePayload } from '@/lib/whatsapp/interactive'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import {
@@ -95,8 +95,9 @@ export async function engineSendText(
 
   const attempt = async (phone: string): Promise<string> => {
     const r = await sendTextMessage({
-      phoneNumberId: config.phone_number_id,
-      accessToken,
+      baseUrl: config.base_url,
+      instanceName: config.instance_name,
+      apiKey: accessToken,
       to: phone,
       text: args.text,
     })
@@ -205,8 +206,9 @@ export async function engineSendMedia(
 
   const attempt = async (phone: string): Promise<string> => {
     const r = await sendMediaMessage({
-      phoneNumberId: config.phone_number_id,
-      accessToken,
+      baseUrl: config.base_url,
+      instanceName: config.instance_name,
+      apiKey: accessToken,
       to: phone,
       kind: args.kind,
       link: args.link,
@@ -358,8 +360,9 @@ async function sendInteractiveViaMeta(
   const attempt = async (phone: string): Promise<string> => {
     if (input.kind === 'buttons') {
       const r = await sendInteractiveButtons({
-        phoneNumberId: config.phone_number_id,
-        accessToken,
+        baseUrl: config.base_url,
+        instanceName: config.instance_name,
+        apiKey: accessToken,
         to: phone,
         bodyText: input.bodyText,
         buttons: input.buttons,
@@ -369,8 +372,9 @@ async function sendInteractiveViaMeta(
       return r.messageId
     }
     const r = await sendInteractiveList({
-      phoneNumberId: config.phone_number_id,
-      accessToken,
+      baseUrl: config.base_url,
+      instanceName: config.instance_name,
+      apiKey: accessToken,
       to: phone,
       bodyText: input.bodyText,
       buttonLabel: input.buttonLabel,
