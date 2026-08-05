@@ -1231,7 +1231,6 @@
       "pendingInvites": "대기 중인 초대 {count}건",
       "manageTemplates": "메시지 템플릿 관리",
       "templatesCount": "템플릿 {count}개",
-      "pendingReview": "검토 대기 {count}건",
       "tagsAndFields": "태그 및 커스텀 필드",
       "tagsCount": "태그 {count}개",
       "fieldsCount": "커스텀 필드 {count}개",
