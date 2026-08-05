@@ -143,22 +143,26 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
 
   const accessToken = decrypt(config.access_token)
 
+  let rendered: ReturnType<typeof renderTemplateMessage> | null = null
+  if (input.kind === 'template') {
+    const { data: templateRow } = await db
+      .from('message_templates')
+      .select('*')
+      .eq('account_id', input.accountId)
+      .eq('name', input.templateName)
+      .eq('language', input.language || 'en_US')
+      .maybeSingle()
+    if (!templateRow) throw new Error(`Template "${input.templateName}" not found for this account`)
+    rendered = renderTemplateMessage(templateRow, { body: input.params })
+  }
+
   const attempt = async (phone: string): Promise<string> => {
     const evoBase = { baseUrl: config.base_url, instanceName: config.instance_name, apiKey: accessToken }
     if (input.kind === 'template') {
-      const { data: templateRow } = await db
-        .from('message_templates')
-        .select('*')
-        .eq('account_id', input.accountId)
-        .eq('name', input.templateName)
-        .eq('language', input.language || 'en_US')
-        .maybeSingle()
-      if (!templateRow) throw new Error(`Template "${input.templateName}" not found for this account`)
-      const rendered = renderTemplateMessage(templateRow, { body: input.params })
       const r =
-        rendered.kind === 'text'
-          ? await sendTextMessage({ ...evoBase, to: phone, text: rendered.text })
-          : await sendMediaMessage({ ...evoBase, to: phone, kind: rendered.kind, link: rendered.mediaUrl, caption: rendered.caption })
+        rendered!.kind === 'text'
+          ? await sendTextMessage({ ...evoBase, to: phone, text: rendered!.text })
+          : await sendMediaMessage({ ...evoBase, to: phone, kind: rendered!.kind, link: rendered!.mediaUrl, caption: rendered!.caption })
       return r.messageId
     }
     const r = await sendTextMessage({ ...evoBase, to: phone, text: input.text })
