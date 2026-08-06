@@ -258,3 +258,109 @@ describe('SendMessageError', () => {
     expect(e).toBeInstanceOf(Error);
   });
 });
+
+describe('sendMessageToConversation — senderName prefix on plain text', () => {
+  function mockDb() {
+    function builder(table: string) {
+      const b: Record<string, unknown> = {};
+      const chain = () => b;
+      for (const m of ['select', 'eq', 'update']) b[m] = vi.fn(chain);
+      const result = () => {
+        switch (table) {
+          case 'conversations':
+            return {
+              data: {
+                id: 'cv-1',
+                account_id: 'acct-1',
+                contact: { id: 'contact-1', phone: '+15551234567' },
+              },
+              error: null,
+            };
+          case 'whatsapp_config':
+            return {
+              data: {
+                id: 'cfg-1',
+                account_id: 'acct-1',
+                instance_name: 'INST-1',
+                base_url: 'https://evo.example.com',
+                access_token: 'enc-token',
+              },
+              error: null,
+            };
+          case 'messages':
+            return {
+              data: { id: 'msg-1', conversation_id: 'cv-1' },
+              error: null,
+            };
+          default:
+            return { data: null, error: null };
+        }
+      };
+      b.insert = vi.fn(chain);
+      b.single = vi.fn(() => Promise.resolve(result()));
+      b.maybeSingle = vi.fn(() => Promise.resolve(result()));
+      return b;
+    }
+    return { from: vi.fn((t: string) => builder(t)) } as unknown as SupabaseClient;
+  }
+
+  async function sendAndCaptureText(senderName: string | null | undefined) {
+    const sendTextMessage = vi.fn(async () => ({ messageId: 'wamid-1' }));
+    vi.doMock('@/lib/whatsapp/evolution-api', () => ({
+      sendTextMessage,
+      sendMediaMessage: vi.fn(),
+      sendInteractiveButtons: vi.fn(),
+      sendInteractiveList: vi.fn(),
+    }));
+    vi.doMock('@/lib/whatsapp/encryption', () => ({
+      decrypt: vi.fn(() => 'plaintext-token'),
+      encrypt: vi.fn(() => 'enc-token'),
+      isLegacyFormat: vi.fn(() => false),
+    }));
+    vi.doMock('@/lib/flows/admin-client', () => ({
+      supabaseAdmin: () => ({
+        from: () => {
+          const b: Record<string, unknown> = {};
+          const chain = () => b;
+          for (const m of ['update', 'eq', 'select']) b[m] = vi.fn(chain);
+          b.then = (resolve: (v: unknown) => unknown) =>
+            resolve({ data: null, error: null });
+          return b;
+        },
+      }),
+    }));
+    vi.resetModules();
+    const { sendMessageToConversation: send } = await import('./send-message');
+
+    await send(mockDb(), 'acct-1', {
+      conversationId: 'cv-1',
+      messageType: 'text',
+      contentText: 'Olá seja bem vindo',
+      senderName,
+    });
+
+    const sentText = sendTextMessage.mock.calls[0][0].text as string;
+
+    vi.doUnmock('@/lib/whatsapp/evolution-api');
+    vi.doUnmock('@/lib/whatsapp/encryption');
+    vi.doUnmock('@/lib/flows/admin-client');
+    vi.resetModules();
+
+    return sentText;
+  }
+
+  it('prefixes the outbound text with the bolded sender name', async () => {
+    const text = await sendAndCaptureText('Gabriel Amaral');
+    expect(text).toBe('*Gabriel Amaral:*\nOlá seja bem vindo');
+  });
+
+  it('sends the plain text unprefixed when senderName is absent', async () => {
+    const text = await sendAndCaptureText(undefined);
+    expect(text).toBe('Olá seja bem vindo');
+  });
+
+  it('sends the plain text unprefixed when senderName is an empty string', async () => {
+    const text = await sendAndCaptureText('');
+    expect(text).toBe('Olá seja bem vindo');
+  });
+});

@@ -84,6 +84,15 @@ export interface SendMessageParams {
   /** Structured payload for `messageType === 'interactive'`. */
   interactivePayload?: InteractiveMessagePayload | null;
   replyToMessageId?: string | null;
+  /**
+   * Display name of the human agent sending this message, prefixed in
+   * bold onto plain-text sends only (`*name:*\n<text>`) so the customer
+   * can see who's writing in a shared inbox. Never persisted to
+   * `messages.content_text` — only affects the outbound WhatsApp
+   * payload. Omit/empty for non-human senders (automations, AI
+   * auto-reply, broadcasts) and for the public v1 API.
+   */
+  senderName?: string | null;
 }
 
 export interface SendMessageResult {
@@ -197,6 +206,7 @@ export async function sendMessageToConversation(
     templateMessageParams,
     interactivePayload,
     replyToMessageId,
+    senderName,
   } = params;
 
   if (!conversationId) {
@@ -408,7 +418,10 @@ export async function sendMessageToConversation(
       });
       return result.messageId;
     }
-    const result = await sendTextMessage({ ...evoBase, to: phone, text: contentText!, contextMessageId });
+    const outboundText = senderName
+      ? `*${senderName}:*\n${contentText!}`
+      : contentText!;
+    const result = await sendTextMessage({ ...evoBase, to: phone, text: outboundText, contextMessageId });
     return result.messageId;
   };
 
