@@ -34,6 +34,16 @@ export async function POST(request: Request) {
     // to DB"). RLS can't un-send that, so the role check belongs here.
     const { supabase, accountId, userId } = await requireRole('agent')
 
+    // Looked up for the outbound name-prefix feature — see
+    // sendMessageToConversation's `senderName` param. Best-effort: a
+    // missing/null full_name just means the send goes out unprefixed.
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('full_name')
+      .eq('user_id', userId)
+      .maybeSingle()
+    const senderName = profile?.full_name || null
+
     // Per-user rate limit. Bucket key is scoped to this route so
     // `/broadcast` has an independent budget.
     const limit = checkRateLimit(`send:${userId}`, RATE_LIMITS.send)
@@ -165,6 +175,7 @@ export async function POST(request: Request) {
         templateMessageParams: template_message_params,
         interactivePayload: interactive_payload,
         replyToMessageId: reply_to_message_id,
+        senderName,
       })
 
       return NextResponse.json({
