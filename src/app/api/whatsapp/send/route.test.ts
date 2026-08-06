@@ -17,6 +17,8 @@ let contactRow: Record<string, unknown> | null = null
 // The caller's role, as `requireRole` reads it off the profile. Sending
 // requires 'agent'; 'viewer' must be refused before anything reaches Meta.
 let callerRole: string = 'admin'
+// The caller's profile.full_name, used for the outbound name-prefix feature.
+let callerFullName: string | null = 'Jane Agent'
 // A conversation created during the request becomes retrievable by id —
 // the shared send core re-loads the conversation (with its contact) from
 // just the id, so the mock must model insert-then-select-by-id.
@@ -39,7 +41,11 @@ function makeSupabaseMock() {
       switch (table) {
         case 'profiles':
           return {
-            data: { account_id: 'acct-1', account_role: callerRole },
+            data: {
+              account_id: 'acct-1',
+              account_role: callerRole,
+              full_name: callerFullName,
+            },
             error: null,
           }
         case 'accounts':
@@ -203,6 +209,7 @@ describe('POST /api/whatsapp/send — contact_id template path', () => {
     createdConversation = null
     contactRow = CONTACT
     callerRole = 'admin'
+    callerFullName = 'Jane Agent'
     supabaseMock = makeSupabaseMock()
     sendTextMessage.mockClear()
   })
@@ -298,6 +305,7 @@ describe('POST /api/whatsapp/send — role enforcement', () => {
     createdConversation = null
     contactRow = CONTACT
     callerRole = 'admin'
+    callerFullName = 'Jane Agent'
     supabaseMock = makeSupabaseMock()
     sendTextMessage.mockClear()
   })
@@ -328,5 +336,34 @@ describe('POST /api/whatsapp/send — role enforcement', () => {
 
     expect(res.status).toBe(200)
     expect(sendTextMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it("prefixes the outbound text with the sending agent's profile name", async () => {
+    callerRole = 'agent'
+    callerFullName = 'Jane Agent'
+
+    // senderName only prefixes plain-text sends (Task 1) — template sends
+    // are exempt, so this needs message_type: 'text'.
+    const res = await postContactTemplate({
+      message_type: 'text',
+      content_text: 'Hello there',
+      template_name: undefined,
+      template_language: undefined,
+      template_message_params: undefined,
+      template_params: undefined,
+    })
+    expect(res.status).toBe(200)
+
+    expect(sendTextMessage).toHaveBeenCalledTimes(1)
+    const args = (sendTextMessage.mock.calls[0] as unknown[])[0] as Record<
+      string,
+      unknown
+    >
+    // `sendMessageToConversation` (Task 1) prepends `*<senderName>:*\n` to
+    // the outbound text when `senderName` is set — this confirms the route
+    // actually passes the looked-up `profiles.full_name` through as
+    // `senderName`, not just that Task 1's prefixing logic works in
+    // isolation.
+    expect(args.text).toMatch(/^\*Jane Agent:\*\n/)
   })
 })
