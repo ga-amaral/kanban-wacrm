@@ -42,6 +42,25 @@ export function normalizeConversations(
   return rows.map(normalizeConversation);
 }
 
+/**
+ * Sort conversations by most-recent-activity first. Applied after every
+ * state update that can change `last_message_at` (a new message arriving,
+ * a conversations-row UPDATE) — realtime patches conversations in place
+ * via `.map()`, which preserves array order, so without this the list
+ * would only reflect "most recent first" until the first message arrives
+ * post-load and never re-sort itself again. `last_message_at` is nullable
+ * (a manually-created contact with no messages yet); those sort last.
+ */
+export function sortByLastMessageDesc(
+  conversations: Conversation[],
+): Conversation[] {
+  return [...conversations].sort((a, b) => {
+    const aTime = a.last_message_at ? new Date(a.last_message_at).getTime() : 0;
+    const bTime = b.last_message_at ? new Date(b.last_message_at).getTime() : 0;
+    return bTime - aTime;
+  });
+}
+
 export interface ContactFilters {
   /** Tag ids; a conversation matches if its contact has ANY of them (OR). */
   tagIds: string[];

@@ -2,11 +2,13 @@ import { describe, it, expect } from "vitest";
 import {
   matchesContactFilters,
   normalizeConversation,
+  sortByLastMessageDesc,
 } from "./conversations";
 import type { Conversation } from "@/types";
 
 function makeConversation(
   contact: Partial<Conversation["contact"]> | null,
+  overrides: Partial<Conversation> = {},
 ): Conversation {
   return {
     id: "c1",
@@ -27,6 +29,7 @@ function makeConversation(
           ...contact,
         }
       : undefined,
+    ...overrides,
   };
 }
 
@@ -141,5 +144,48 @@ describe("normalizeConversation", () => {
     };
     // A contactless row passes through untouched (consumers use `?.`).
     expect(normalizeConversation(raw).contact).toBeNull();
+  });
+});
+
+describe("sortByLastMessageDesc", () => {
+  it("orders conversations by last_message_at, most recent first", () => {
+    const oldest = makeConversation(null, {
+      id: "oldest",
+      last_message_at: "2026-01-01T00:00:00Z",
+    });
+    const newest = makeConversation(null, {
+      id: "newest",
+      last_message_at: "2026-03-01T00:00:00Z",
+    });
+    const middle = makeConversation(null, {
+      id: "middle",
+      last_message_at: "2026-02-01T00:00:00Z",
+    });
+
+    const sorted = sortByLastMessageDesc([oldest, newest, middle]);
+    expect(sorted.map((c) => c.id)).toEqual(["newest", "middle", "oldest"]);
+  });
+
+  it("sorts conversations with no messages yet to the end", () => {
+    const withMessage = makeConversation(null, {
+      id: "with-message",
+      last_message_at: "2026-01-01T00:00:00Z",
+    });
+    const withoutMessage = makeConversation(null, {
+      id: "without-message",
+      last_message_at: undefined,
+    });
+
+    const sorted = sortByLastMessageDesc([withoutMessage, withMessage]);
+    expect(sorted.map((c) => c.id)).toEqual(["with-message", "without-message"]);
+  });
+
+  it("does not mutate the input array", () => {
+    const a = makeConversation(null, { id: "a", last_message_at: "2026-01-01T00:00:00Z" });
+    const b = makeConversation(null, { id: "b", last_message_at: "2026-02-01T00:00:00Z" });
+    const input = [a, b];
+
+    sortByLastMessageDesc(input);
+    expect(input.map((c) => c.id)).toEqual(["a", "b"]);
   });
 });
