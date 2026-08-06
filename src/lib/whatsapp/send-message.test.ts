@@ -260,7 +260,7 @@ describe('SendMessageError', () => {
 });
 
 describe('sendMessageToConversation — senderName prefix on plain text', () => {
-  function mockDb() {
+  function mockDb(messageInserts?: Record<string, unknown>[]) {
     function builder(table: string) {
       const b: Record<string, unknown> = {};
       const chain = () => b;
@@ -296,7 +296,10 @@ describe('sendMessageToConversation — senderName prefix on plain text', () => 
             return { data: null, error: null };
         }
       };
-      b.insert = vi.fn(chain);
+      b.insert = vi.fn((payload: Record<string, unknown>) => {
+        if (table === 'messages' && messageInserts) messageInserts.push(payload);
+        return chain();
+      });
       b.single = vi.fn(() => Promise.resolve(result()));
       b.maybeSingle = vi.fn(() => Promise.resolve(result()));
       return b;
@@ -304,8 +307,13 @@ describe('sendMessageToConversation — senderName prefix on plain text', () => 
     return { from: vi.fn((t: string) => builder(t)) } as unknown as SupabaseClient;
   }
 
-  async function sendAndCaptureText(senderName: string | null | undefined) {
-    const sendTextMessage = vi.fn(async () => ({ messageId: 'wamid-1' }));
+  async function sendAndCaptureText(
+    senderName: string | null | undefined,
+    messageInserts?: Record<string, unknown>[]
+  ) {
+    const sendTextMessage = vi.fn(async (_args: { text: string }) => ({
+      messageId: 'wamid-1',
+    }));
     vi.doMock('@/lib/whatsapp/evolution-api', () => ({
       sendTextMessage,
       sendMediaMessage: vi.fn(),
@@ -332,7 +340,7 @@ describe('sendMessageToConversation — senderName prefix on plain text', () => 
     vi.resetModules();
     const { sendMessageToConversation: send } = await import('./send-message');
 
-    await send(mockDb(), 'acct-1', {
+    await send(mockDb(messageInserts), 'acct-1', {
       conversationId: 'cv-1',
       messageType: 'text',
       contentText: 'Olá seja bem vindo',
@@ -350,8 +358,12 @@ describe('sendMessageToConversation — senderName prefix on plain text', () => 
   }
 
   it('prefixes the outbound text with the bolded sender name', async () => {
-    const text = await sendAndCaptureText('Gabriel Amaral');
+    const messageInserts: Record<string, unknown>[] = [];
+    const text = await sendAndCaptureText('Gabriel Amaral', messageInserts);
     expect(text).toBe('*Gabriel Amaral:*\nOlá seja bem vindo');
+    // The prefix is only applied to the outbound WhatsApp payload — the
+    // persisted `messages.content_text` row must keep the original text.
+    expect(messageInserts[0]?.content_text).toBe('Olá seja bem vindo');
   });
 
   it('sends the plain text unprefixed when senderName is absent', async () => {
