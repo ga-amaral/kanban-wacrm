@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
-import type { Contact, Tag, ContactTag } from '@/types';
+import type { Contact, Tag, ContactTag, MessageTemplate } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -49,11 +49,16 @@ import {
   SlidersHorizontal,
   Filter,
   X,
+  MessageCircle,
 } from 'lucide-react';
 import { ContactForm } from '@/components/contacts/contact-form';
 import { ContactDetailView } from '@/components/contacts/contact-detail-view';
 import { ImportModal } from '@/components/contacts/import-modal';
 import { CustomFieldsManager } from '@/components/contacts/custom-fields-manager';
+import {
+  TemplatePicker,
+  type TemplateSendValues,
+} from '@/components/inbox/template-picker';
 import { useCan } from '@/hooks/use-can';
 import { GatedButton } from '@/components/ui/gated-button';
 import { useTranslations } from 'next-intl';
@@ -89,6 +94,12 @@ export default function ContactsPage() {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Contact | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Row-level "Send message" — opens the template picker for one contact,
+  // bypassing the detail sheet.
+  const [messageTargetContact, setMessageTargetContact] =
+    useState<ContactWithTags | null>(null);
+  const [singleTemplatePickerOpen, setSingleTemplatePickerOpen] = useState(false);
 
   // Bulk selection (page-scoped — only the loaded rows are selectable)
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -247,6 +258,59 @@ export default function ContactsPage() {
   function confirmDelete(contact: Contact) {
     setDeleteTarget(contact);
     setDeleteConfirmOpen(true);
+  }
+
+  // Shared by the row-level single send (below) and the bulk quick-send —
+  // same payload shape contact-detail-view.tsx already sends via its
+  // "Send template" button.
+  async function sendTemplateToContact(
+    contactId: string,
+    template: MessageTemplate,
+    values: TemplateSendValues
+  ): Promise<void> {
+    const res = await fetch('/api/whatsapp/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contact_id: contactId,
+        message_type: 'template',
+        template_name: template.name,
+        template_language: template.language,
+        template_message_params: {
+          body: values.body,
+          headerText: values.headerText,
+        },
+        template_params: values.body,
+      }),
+    });
+
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload?.error || `HTTP ${res.status}`);
+    }
+  }
+
+  function openSendMessage(contact: ContactWithTags) {
+    if (!canEdit) return;
+    setMessageTargetContact(contact);
+    setSingleTemplatePickerOpen(true);
+  }
+
+  async function handleSingleSend(
+    template: MessageTemplate,
+    values: TemplateSendValues
+  ) {
+    const target = messageTargetContact;
+    if (!target) return;
+    try {
+      await sendTemplateToContact(target.id, template, values);
+      toast.success(t('toastTemplateSent', { name: template.name }));
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'network error';
+      toast.error(t('toastTemplateFailed', { reason }));
+    } finally {
+      setMessageTargetContact(null);
+    }
   }
 
   async function handleDelete() {
@@ -665,6 +729,16 @@ export default function ContactsPage() {
                         <DropdownMenuItem
                           onClick={(e) => {
                             e.stopPropagation();
+                            openSendMessage(contact);
+                          }}
+                          className="text-popover-foreground focus:bg-muted focus:text-foreground"
+                        >
+                          <MessageCircle className="size-4" />
+                          {t('sendMessageAction')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={(e) => {
+                            e.stopPropagation();
                             openEditForm(contact);
                           }}
                           className="text-popover-foreground focus:bg-muted focus:text-foreground"
@@ -827,6 +901,16 @@ export default function ContactsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Send message — single contact (row shortcut) */}
+      <TemplatePicker
+        open={singleTemplatePickerOpen}
+        onOpenChange={(next) => {
+          setSingleTemplatePickerOpen(next);
+          if (!next) setMessageTargetContact(null);
+        }}
+        onSelect={handleSingleSend}
+      />
     </div>
   );
 }
