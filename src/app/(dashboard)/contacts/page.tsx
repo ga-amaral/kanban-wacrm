@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import type { Contact, Tag, ContactTag, MessageTemplate } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Table,
   TableBody,
@@ -50,6 +51,7 @@ import {
   Filter,
   X,
   MessageCircle,
+  LayoutTemplate,
 } from 'lucide-react';
 import { ContactForm } from '@/components/contacts/contact-form';
 import { ContactDetailView } from '@/components/contacts/contact-detail-view';
@@ -109,6 +111,20 @@ export default function ContactsPage() {
     done: number;
     total: number;
   } | null>(null);
+
+  // "Send message" first asks template vs. free text, then routes to the
+  // TemplatePicker (above) or this free-text compose dialog. `sendChoiceOpen`
+  // / `freeTextTarget` record which entry point (row vs. bulk bar) triggered
+  // it so the send goes to the right place.
+  const [sendChoiceOpen, setSendChoiceOpen] = useState<'single' | 'bulk' | null>(
+    null
+  );
+  const [freeTextDialogOpen, setFreeTextDialogOpen] = useState(false);
+  const [freeTextTarget, setFreeTextTarget] = useState<'single' | 'bulk' | null>(
+    null
+  );
+  const [freeTextValue, setFreeTextValue] = useState('');
+  const [sendingFreeText, setSendingFreeText] = useState(false);
 
   // Bulk selection (page-scoped — only the loaded rows are selectable)
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -302,7 +318,100 @@ export default function ContactsPage() {
   function openSendMessage(contact: ContactWithTags) {
     if (!canEdit) return;
     setMessageTargetContact(contact);
-    setSingleTemplatePickerOpen(true);
+    setSendChoiceOpen('single');
+  }
+
+  function openBulkSendChoice() {
+    setSendChoiceOpen('bulk');
+  }
+
+  function chooseTemplate() {
+    const target = sendChoiceOpen;
+    setSendChoiceOpen(null);
+    if (target === 'single') setSingleTemplatePickerOpen(true);
+    else if (target === 'bulk') setBulkTemplatePickerOpen(true);
+  }
+
+  function chooseFreeText() {
+    const target = sendChoiceOpen;
+    setSendChoiceOpen(null);
+    setFreeTextTarget(target);
+    setFreeTextValue('');
+    setFreeTextDialogOpen(true);
+  }
+
+  // Shared by the single and bulk free-text sends — posts plain text via
+  // the same contact_id path as sendTemplateToContact. Evolution API (this
+  // app's WhatsApp transport) doesn't enforce Meta Cloud API's
+  // template-only-for-new-conversation rule, so free text works here even
+  // for a contact with no prior conversation.
+  async function sendTextToContact(contactId: string, text: string): Promise<void> {
+    const res = await fetch('/api/whatsapp/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contact_id: contactId,
+        message_type: 'text',
+        content_text: text,
+      }),
+    });
+
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload?.error || `HTTP ${res.status}`);
+    }
+  }
+
+  async function handleFreeTextSend() {
+    const text = freeTextValue.trim();
+    if (!text) return;
+
+    if (freeTextTarget === 'single') {
+      const target = messageTargetContact;
+      if (!target) return;
+      setSendingFreeText(true);
+      try {
+        await sendTextToContact(target.id, text);
+        toast.success(t('toastMessageSent'));
+        setFreeTextDialogOpen(false);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'network error';
+        toast.error(t('toastMessageFailed', { reason }));
+      } finally {
+        setSendingFreeText(false);
+        setMessageTargetContact(null);
+      }
+      return;
+    }
+
+    if (freeTextTarget === 'bulk') {
+      const ids = [...selected];
+      if (ids.length === 0) return;
+
+      setFreeTextDialogOpen(false);
+      setBulkSending({ done: 0, total: ids.length });
+      let sent = 0;
+      let failed = 0;
+
+      for (const id of ids) {
+        try {
+          await sendTextToContact(id, text);
+          sent++;
+        } catch {
+          failed++;
+        }
+        setBulkSending((prev) => (prev ? { ...prev, done: prev.done + 1 } : prev));
+      }
+
+      setBulkSending(null);
+      setSelected(new Set());
+
+      if (failed === 0) {
+        toast.success(t('toastBulkSendResult', { sent }));
+      } else {
+        toast.error(t('toastBulkSendResultWithFailures', { sent, failed }));
+      }
+    }
   }
 
   async function handleSingleSend(
@@ -633,7 +742,7 @@ export default function ContactsPage() {
               canAct={canEdit}
               gateReason="send messages"
               disabled={!!bulkSending}
-              onClick={() => setBulkTemplatePickerOpen(true)}
+              onClick={openBulkSendChoice}
               className="border-border text-muted-foreground hover:bg-muted"
             >
               <MessageCircle className="size-4" />
@@ -981,6 +1090,91 @@ export default function ContactsPage() {
         onOpenChange={setBulkTemplatePickerOpen}
         onSelect={handleBulkSend}
       />
+
+      {/* Send message — template vs. free text choice */}
+      <Dialog
+        open={sendChoiceOpen !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            setSendChoiceOpen(null);
+            setMessageTargetContact(null);
+          }
+        }}
+      >
+        <DialogContent className="bg-popover border-border text-popover-foreground sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-popover-foreground">
+              {t('sendMessageDialogTitle')}
+            </DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              {t('sendMessageDialogDesc')}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-2">
+            <Button
+              variant="outline"
+              onClick={chooseTemplate}
+              className="justify-start border-border text-foreground hover:bg-muted"
+            >
+              <LayoutTemplate className="size-4" />
+              {t('useTemplateAction')}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={chooseFreeText}
+              className="justify-start border-border text-foreground hover:bg-muted"
+            >
+              <MessageCircle className="size-4" />
+              {t('writeMessageAction')}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Send message — free text compose */}
+      <Dialog
+        open={freeTextDialogOpen}
+        onOpenChange={(next) => {
+          setFreeTextDialogOpen(next);
+          if (!next) {
+            setFreeTextValue('');
+            setFreeTextTarget(null);
+            setMessageTargetContact(null);
+          }
+        }}
+      >
+        <DialogContent className="bg-popover border-border text-popover-foreground sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-popover-foreground">
+              {t('sendMessageDialogTitle')}
+            </DialogTitle>
+          </DialogHeader>
+          <Textarea
+            value={freeTextValue}
+            onChange={(e) => setFreeTextValue(e.target.value)}
+            placeholder={t('freeTextPlaceholder')}
+            className="min-h-28 border-border bg-muted text-foreground placeholder:text-muted-foreground"
+            autoFocus
+          />
+          <DialogFooter className="bg-popover border-border">
+            <Button
+              variant="outline"
+              onClick={() => setFreeTextDialogOpen(false)}
+              className="border-border text-muted-foreground hover:bg-muted"
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              onClick={handleFreeTextSend}
+              disabled={!freeTextValue.trim() || sendingFreeText}
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
+            >
+              {sendingFreeText && <Loader2 className="size-4 animate-spin" />}
+              {t('sendMessageBtn')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
