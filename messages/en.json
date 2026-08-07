@@ -296,6 +296,8 @@
       "clearAll": "Clear all",
       "noTagsYet": "No tags yet.",
       "selectedCount": "{count} selected",
+      "sendMessageSelected": "Send message",
+      "bulkSendingProgress": "Sending {done} of {total}…",
       "clearSelection": "Clear",
       "deleteSelected": "Delete selected",
       "tableColumns": {
@@ -313,6 +315,7 @@
       "unnamed": "Unnamed",
       "editAction": "Edit",
       "deleteAction": "Delete",
+      "sendMessageAction": "Send message",
       "showingPagination": "Showing {start}-{end} of {total}",
       "pageCount": "Page {page} of {total}",
       "deleteContactTitle": "Delete Contact",
@@ -325,7 +328,11 @@
       "toastFailedDelete": "Failed to delete contact",
       "toastDeleted": "Contact deleted",
       "toastBulkFailedDelete": "Failed to delete contacts",
-      "toastBulkDeleted": "{count} contacts deleted"
+      "toastBulkDeleted": "{count} contacts deleted",
+      "toastTemplateSent": "Template \"{name}\" sent",
+      "toastTemplateFailed": "Failed to send template: {reason}",
+      "toastBulkSendResult": "{sent} sent",
+      "toastBulkSendResultWithFailures": "{sent} sent, {failed} failed"
     },
     "form": {
       "addTitle": "Add Contact",

@@ -296,6 +296,8 @@
       "clearAll": "모두 지우기",
       "noTagsYet": "아직 태그가 없습니다.",
       "selectedCount": "{count}개 선택됨",
+      "sendMessageSelected": "메시지 보내기",
+      "bulkSendingProgress": "{total}명 중 {done}명 발송 중…",
       "clearSelection": "지우기",
       "deleteSelected": "선택 항목 삭제",
       "tableColumns": {
@@ -313,6 +315,7 @@
       "unnamed": "이름 없음",
       "editAction": "수정",
       "deleteAction": "삭제",
+      "sendMessageAction": "메시지 보내기",
       "showingPagination": "전체 {total}개 중 {start}-{end}",
       "pageCount": "{total} 중 {page}페이지",
       "deleteContactTitle": "연락처 삭제",
@@ -325,7 +328,11 @@
       "toastFailedDelete": "연락처를 삭제하지 못했습니다",
       "toastDeleted": "연락처가 삭제되었습니다",
       "toastBulkFailedDelete": "연락처를 삭제하지 못했습니다",
-      "toastBulkDeleted": "연락처 {count}개가 삭제되었습니다"
+      "toastBulkDeleted": "연락처 {count}개가 삭제되었습니다",
+      "toastTemplateSent": "템플릿 \"{name}\"을(를) 보냈습니다",
+      "toastTemplateFailed": "템플릿 발송 실패: {reason}",
+      "toastBulkSendResult": "{sent}명에게 발송 완료",
+      "toastBulkSendResultWithFailures": "{sent}명 발송, {failed}명 실패"
     },
     "form": {
       "addTitle": "연락처 추가",
