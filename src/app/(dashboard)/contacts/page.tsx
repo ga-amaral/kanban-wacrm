@@ -101,6 +101,15 @@ export default function ContactsPage() {
     useState<ContactWithTags | null>(null);
   const [singleTemplatePickerOpen, setSingleTemplatePickerOpen] = useState(false);
 
+  // Bulk quick-send — same TemplatePicker, fires one send per selected
+  // contact sequentially so it can't burst past the 60/min per-user send
+  // rate limit (src/lib/rate-limit.ts RATE_LIMITS.send).
+  const [bulkTemplatePickerOpen, setBulkTemplatePickerOpen] = useState(false);
+  const [bulkSending, setBulkSending] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+
   // Bulk selection (page-scoped — only the loaded rows are selectable)
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -310,6 +319,37 @@ export default function ContactsPage() {
       toast.error(t('toastTemplateFailed', { reason }));
     } finally {
       setMessageTargetContact(null);
+    }
+  }
+
+  async function handleBulkSend(
+    template: MessageTemplate,
+    values: TemplateSendValues
+  ) {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+
+    setBulkSending({ done: 0, total: ids.length });
+    let sent = 0;
+    let failed = 0;
+
+    for (const id of ids) {
+      try {
+        await sendTemplateToContact(id, template, values);
+        sent++;
+      } catch {
+        failed++;
+      }
+      setBulkSending((prev) => (prev ? { ...prev, done: prev.done + 1 } : prev));
+    }
+
+    setBulkSending(null);
+    setSelected(new Set());
+
+    if (failed === 0) {
+      toast.success(t('toastBulkSendResult', { sent }));
+    } else {
+      toast.error(t('toastBulkSendResultWithFailures', { sent, failed }));
     }
   }
 
@@ -569,19 +609,42 @@ export default function ContactsPage() {
             {t('selectedCount', { count: selected.size })}
           </p>
           <div className="flex items-center gap-2">
+            {bulkSending && (
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" />
+                {t('bulkSendingProgress', {
+                  done: bulkSending.done,
+                  total: bulkSending.total,
+                })}
+              </span>
+            )}
             <Button
               variant="ghost"
               size="sm"
               onClick={() => setSelected(new Set())}
               className="text-muted-foreground hover:text-foreground"
+              disabled={!!bulkSending}
             >
               {t('clearSelection')}
             </Button>
+            <GatedButton
+              variant="outline"
+              size="sm"
+              canAct={canEdit}
+              gateReason="send messages"
+              disabled={!!bulkSending}
+              onClick={() => setBulkTemplatePickerOpen(true)}
+              className="border-border text-muted-foreground hover:bg-muted"
+            >
+              <MessageCircle className="size-4" />
+              {t('sendMessageSelected')}
+            </GatedButton>
             <GatedButton
               variant="destructive"
               size="sm"
               canAct={canEdit}
               gateReason="delete contacts"
+              disabled={!!bulkSending}
               onClick={() => setBulkDeleteOpen(true)}
             >
               <Trash2 className="size-4" />
@@ -910,6 +973,13 @@ export default function ContactsPage() {
           if (!next) setMessageTargetContact(null);
         }}
         onSelect={handleSingleSend}
+      />
+
+      {/* Send message — bulk quick-send for the current selection */}
+      <TemplatePicker
+        open={bulkTemplatePickerOpen}
+        onOpenChange={setBulkTemplatePickerOpen}
+        onSelect={handleBulkSend}
       />
     </div>
   );
